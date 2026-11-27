@@ -92,8 +92,14 @@ function buildUser(response: BackendLoginResponse, dui: string): User {
   };
 }
 function formatDui(value: string): string {
-  const digits = value.replace(/\D/g, '').slice(0, 9);
-  return digits.length > 8 ? `${digits.slice(0, 8)}-${digits.slice(8)}` : digits;
+  const trimmed = value.trim();
+  // Si contiene solo numeros y guiones, aplicar formato DUI salvadoreño 00000000-0
+  if (/^[\d-]+$/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '').slice(0, 9);
+    return digits.length > 8 ? `${digits.slice(0, 8)}-${digits.slice(8)}` : digits;
+  }
+  // Si contiene letras (ej: admin, SVLCHIQUILLO), permitir el texto alfanumérico
+  return trimmed;
 }
 
 export default function LoginPage() {
@@ -111,14 +117,14 @@ export default function LoginPage() {
   }, [navigate, user]);
 
   const fieldValue = step === 'dui' ? dui : pin;
-  const fieldLabel = step === 'dui' ? 'DUI' : 'PIN';
-  const isValid = useMemo(() => step === 'dui' ? /^\d{8}-\d$/.test(dui) : pin.trim().length >= 4, [dui, pin, step]);
+  const fieldLabel = step === 'dui' ? 'DUI / Usuario' : 'PIN';
+  const isValid = useMemo(() => step === 'dui' ? dui.trim().length >= 4 : pin.trim().length >= 4, [dui, pin, step]);
 
   const handleLogin = async () => {
     const cleanDui = dui.trim();
     const cleanPin = pin.trim();
-    if (!/^\d{8}-\d$/.test(cleanDui)) {
-      setError('Escriba un DUI valido con el formato 00000000-0.');
+    if (cleanDui.length < 4) {
+      setError('Escriba un DUI o usuario válido (mínimo 4 caracteres).');
       setStep('dui');
       return;
     }
@@ -203,7 +209,7 @@ export default function LoginPage() {
             value={fieldValue}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? 'login-error' : undefined}
-            placeholder={step === 'dui' ? '00123456-7' : 'Ingrese su PIN'}
+            placeholder={step === 'dui' ? '01166175-4 o admin' : 'Ingrese su PIN'}
             onChange={event => {
               setError('');
               if (step === 'dui') setDui(formatDui(event.target.value));

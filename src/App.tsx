@@ -47,7 +47,7 @@ const DEFAULT_ROUTES = {
 
 function RootRedirect() {
   const { user } = useAuth();
-  return <Navigate to={user ? DEFAULT_ROUTES[user.role] : '/onboarding'} replace />;
+  return <Navigate to={user ? DEFAULT_ROUTES[user.role] : '/login'} replace />;
 }
 
 function RouteLoader() {

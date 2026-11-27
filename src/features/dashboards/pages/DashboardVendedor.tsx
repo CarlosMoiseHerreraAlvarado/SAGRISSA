@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { PackageSearch, Users, Landmark, FileText, Activity, MapPin, Loader2 } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { Skeleton } from '../../../core/ui/Skeleton';
+import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { getGeoLocation } from '../../../core/utils/geolocation';
 import { orderService } from '../../pedidos/services/order.service';
 import { cobrosService } from '../../cobros/services/cobros.service';
+import { goalsService } from '../services/goals.service';
 import type { Order } from '../../../types';
 
 export default function DashboardVendedor() {
@@ -16,16 +18,47 @@ export default function DashboardVendedor() {
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [salesTotal, setSalesTotal] = useState<number | null>(null);
+  const [salesBudget, setSalesBudget] = useState<number>(25000);
   const [collectionsTotal, setCollectionsTotal] = useState<number | null>(null);
+  const [collectionsBudget, setCollectionsBudget] = useState<number>(20000);
   const [recentOrders, setRecentOrders] = useState<Order[]>([]);
   const [dataError, setDataError] = useState('');
 
   useEffect(() => {
-    Promise.all([orderService.getMyOrders(), cobrosService.getPaymentHistory()])
-      .then(([orders, payments]) => {
-        setRecentOrders(orders.slice(0, 3));
-        setSalesTotal(orders.reduce((total, order) => total + order.totalAmount, 0));
-        setCollectionsTotal(payments.reduce((total, payment) => total + payment.amount, 0));
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+
+    Promise.all([
+      orderService.getMyOrders(),
+      cobrosService.getPaymentHistory(),
+      goalsService.getGoals('mensual').catch(() => [])
+    ])
+      .then(([orders, payments, goals]) => {
+        setRecentOrders(orders.slice(0, 5));
+        const monthlyOrders = orders.filter(o => {
+          const d = new Date(o.dateCreated);
+          return Number.isNaN(d.getTime()) || (d.getMonth() === currentMonth && d.getFullYear() === currentYear);
+        });
+        const monthlyPayments = payments.filter(p => {
+          const d = new Date(p.date);
+          return Number.isNaN(d.getTime()) || (d.getMonth() === currentMonth && d.getFullYear() === currentYear);
+        });
+
+        const calcSales = (monthlyOrders.length > 0 ? monthlyOrders : orders).reduce((total, order) => total + order.totalAmount, 0);
+        const calcCollections = (monthlyPayments.length > 0 ? monthlyPayments : payments).reduce((total, payment) => total + payment.amount, 0);
+
+        setSalesTotal(calcSales);
+        setCollectionsTotal(calcCollections);
+
+        const totalGoalTarget = goals.reduce((acc, g) => acc + (g.target || 0), 0);
+        if (totalGoalTarget > 0) {
+          setSalesBudget(totalGoalTarget);
+          setCollectionsBudget(Math.round(totalGoalTarget * 0.85));
+        } else if (calcSales > 0) {
+          setSalesBudget(Math.max(25000, Math.ceil((calcSales * 1.25) / 1000) * 1000));
+          setCollectionsBudget(Math.max(20000, Math.ceil((Math.max(calcCollections, calcSales * 0.8) * 1.2) / 1000) * 1000));
+        }
       })
       .catch(caught => setDataError(caught instanceof Error ? caught.message : 'No fue posible cargar tus indicadores.'))
       .finally(() => setLoading(false));
@@ -82,19 +115,61 @@ export default function DashboardVendedor() {
                 <span className="font-black text-[15px] tracking-tight">Rendimiento Mensual</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-6">
-                <div>
-                  <p className="text-[10px] font-bold text-white/60 mb-2 uppercase tracking-wider">Ventas</p>
-                  {loading ? <Skeleton className="h-6 w-20 bg-white/20" /> : <p className="text-xl font-black">{salesTotal === null ? '—' : `$${salesTotal.toLocaleString()}`}</p>}
-                  <div className="w-full h-1.5 bg-black/10 rounded-full mt-3 overflow-hidden">
-                    <div className="h-full bg-white rounded-full" style={{ width: salesTotal === null ? '0%' : '100%' }} />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="bg-white/10 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <p className="text-[10px] font-bold text-white/80 uppercase tracking-wider">Ventas del Mes</p>
+                    <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded-full">
+                      {salesTotal !== null && salesBudget > 0 ? `${Math.min(100, Math.round((salesTotal / salesBudget) * 100))}%` : '0%'}
+                    </span>
+                  </div>
+                  {loading ? (
+                    <Skeleton className="h-6 w-32 bg-white/20" />
+                  ) : (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Alcanzado</span>
+                        <p className="text-xl font-black">{salesTotal === null ? '—' : `$${salesTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Presupuesto / Meta</span>
+                        <p className="text-sm font-black text-white/90">${salesBudget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                      </div>
+                    </div>
+                  )}
+                  <div className="w-full h-2 bg-black/20 rounded-full mt-3 overflow-hidden">
+                    <div
+                      className="h-full bg-white rounded-full transition-all duration-500"
+                      style={{ width: salesTotal === null || salesBudget <= 0 ? '0%' : `${Math.min(100, Math.max(4, Math.round((salesTotal / salesBudget) * 100)))}%` }}
+                    />
                   </div>
                 </div>
-                <div>
-                  <p className="text-[10px] font-bold text-white/60 mb-2 uppercase tracking-wider">Cobros</p>
-                  {loading ? <Skeleton className="h-6 w-20 bg-white/20" /> : <p className="text-xl font-black">{collectionsTotal === null ? '—' : `$${collectionsTotal.toLocaleString()}`}</p>}
-                  <div className="w-full h-1.5 bg-black/10 rounded-full mt-3 overflow-hidden">
-                    <div className="h-full bg-white rounded-full" style={{ width: collectionsTotal === null ? '0%' : '100%' }} />
+                <div className="bg-white/10 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <p className="text-[10px] font-bold text-white/80 uppercase tracking-wider">Cobros del Mes</p>
+                    <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded-full">
+                      {collectionsTotal !== null && collectionsBudget > 0 ? `${Math.min(100, Math.round((collectionsTotal / collectionsBudget) * 100))}%` : '0%'}
+                    </span>
+                  </div>
+                  {loading ? (
+                    <Skeleton className="h-6 w-32 bg-white/20" />
+                  ) : (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Total Cobrado</span>
+                        <p className="text-xl font-black">{collectionsTotal === null ? '—' : `$${collectionsTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Meta por Cobrar</span>
+                        <p className="text-sm font-black text-white/90">${collectionsBudget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                      </div>
+                    </div>
+                  )}
+                  <div className="w-full h-2 bg-black/20 rounded-full mt-3 overflow-hidden">
+                    <div
+                      className="h-full bg-white rounded-full transition-all duration-500"
+                      style={{ width: collectionsTotal === null || collectionsBudget <= 0 ? '0%' : `${Math.min(100, Math.max(4, Math.round((collectionsTotal / collectionsBudget) * 100)))}%` }}
+                    />
                   </div>
                 </div>
               </div>
@@ -164,7 +239,7 @@ export default function DashboardVendedor() {
                       <span className="text-[13px] font-bold text-slate-800 dark:text-white">{order.customerName}</span>
                       <span className="text-[10px] font-medium text-slate-400">{order.orderNumber} · {new Date(order.dateCreated).toLocaleDateString('es-SV')}</span>
                     </span>
-                    <span className="rounded-xl border border-surface-border dark:border-slate-800 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">{order.status}</span>
+                    <StatusBadge status={order.status} size="sm" />
                   </button>
                 ))}
               </div>

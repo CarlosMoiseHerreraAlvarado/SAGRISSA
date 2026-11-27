@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Clock, Package, Printer, Share2, User } from 'lucide-react';
+import { ArrowLeft, Clock, Package, Printer, Share2, User, Copy } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { Skeleton } from '../../../core/ui/Skeleton';
@@ -61,26 +61,34 @@ export default function PedidoDetailVendedorPage() {
     <MobilePage>
       <header className="relative z-10 flex items-center justify-between px-6 pb-6 pt-16 md:px-0 md:pt-0">
         <div className="flex items-center gap-4">
-          <button type="button" onClick={() => navigate(-1)} className="-ml-2 min-h-11 min-w-11 p-2 text-slate-400 transition-colors hover:text-brand-blue" aria-label="Volver">
+          <button type="button" onClick={() => navigate(-1)} className="-ml-2 min-h-11 min-w-11 p-2 text-slate-400 hover:text-[#00A9F4] transition-colors" aria-label="Volver">
             <ArrowLeft aria-hidden="true" size={24} className="mx-auto" />
           </button>
           <div>
-            <h1 className="text-xl font-black tracking-tight text-slate-800 md:text-2xl">{order.orderNumber}</h1>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-brand-blue">Detalle del pedido</p>
+            <h1 className="text-xl font-black tracking-tight text-slate-800 dark:text-white md:text-2xl">{order.orderNumber}</h1>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[#00A9F4]">Detalle del pedido</p>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 p-2.5 text-slate-400" aria-label="Imprimir pedido">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate(`/pedidos/nuevo?replicateId=${order.id}`)}
+            className="flex items-center gap-1.5 rounded-xl bg-[#00A9F4] text-white px-3.5 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm hover:bg-brand-dark transition-all"
+            title="Replicar este pedido en uno nuevo"
+          >
+            <Copy size={16} /> Replicar
+          </button>
+          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300" aria-label="Imprimir pedido">
             <Printer aria-hidden="true" size={20} className="mx-auto" />
           </button>
-          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 p-2.5 text-slate-400" aria-label="Compartir pedido">
+          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300" aria-label="Compartir pedido">
             <Share2 aria-hidden="true" size={20} className="mx-auto" />
           </button>
         </div>
       </header>
 
       <div className="relative z-10 flex flex-col gap-6 px-6 pb-32 md:px-0 md:pb-8">
-        <section className="rounded-[40px] border border-slate-100 bg-white p-5 shadow-sm sm:p-8">
+        <section className="rounded-[40px] border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm dark:shadow-card-dark sm:p-8">
           <div className="mb-8 flex items-start justify-between gap-4">
             <div>
               <StatusBadge status={order.status} />
@@ -90,34 +98,34 @@ export default function PedidoDetailVendedorPage() {
             </div>
             <div className="text-right">
               <p className="mb-1 text-[10px] font-bold uppercase text-slate-400">Monto total</p>
-              <p className="text-2xl font-black text-slate-800">${order.totalAmount.toLocaleString()}</p>
+              <p className="text-2xl font-black text-slate-800 dark:text-white">${order.totalAmount.toLocaleString()}</p>
             </div>
           </div>
 
-          <div className="space-y-4 border-t border-slate-50 pt-6">
+          <div className="space-y-4 border-t border-slate-100 dark:border-slate-800 pt-6">
             <div className="flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 text-slate-400"><User size={16} /></div>
-              <span className="text-sm font-bold text-slate-700">{order.customerName}</span>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-400"><User size={16} /></div>
+              <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{order.customerName}</span>
             </div>
-            {order.deliveryAddress && <p className="text-xs font-medium leading-tight text-slate-500">{order.deliveryAddress}</p>}
+            {order.deliveryAddress && <p className="text-xs font-medium leading-tight text-slate-500 dark:text-slate-400">{order.deliveryAddress}</p>}
           </div>
         </section>
 
         <section className="flex flex-col gap-4">
-          <h2 className="px-2 text-[13px] font-black uppercase tracking-wider text-slate-800">Productos ({order.items.length})</h2>
-          <div className="overflow-hidden rounded-[40px] border border-slate-100 bg-white shadow-sm">
+          <h2 className="px-2 text-[13px] font-black uppercase tracking-wider text-slate-800 dark:text-white">Productos ({order.items.length})</h2>
+          <div className="overflow-hidden rounded-[40px] border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm dark:shadow-card-dark">
             {order.items.length === 0 ? (
               <p className="p-6 text-center text-sm font-semibold text-slate-400">Este pedido no tiene detalle disponible.</p>
             ) : order.items.map((item, index) => (
-              <div key={`${item.productId}-${index}`} className={`flex items-center justify-between p-4 sm:p-6 ${index !== order.items.length - 1 ? 'border-b border-slate-50' : ''}`}>
+              <div key={`${item.productId}-${index}`} className={`flex items-center justify-between p-4 sm:p-6 ${index !== order.items.length - 1 ? 'border-b border-slate-100 dark:border-slate-800' : ''}`}>
                 <div className="flex items-center gap-4">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 text-slate-300"><Package size={20} /></div>
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-300 dark:text-slate-500"><Package size={20} /></div>
                   <div>
-                    <p className="text-sm font-black text-slate-800">{item.productName}</p>
+                    <p className="text-sm font-black text-slate-800 dark:text-white">{item.productName}</p>
                     <p className="text-[11px] font-bold uppercase text-slate-400">{item.quantity} unidades · ${item.unitPrice.toFixed(2)}</p>
                   </div>
                 </div>
-                <p className="text-sm font-black text-slate-700">${item.totalPrice.toLocaleString()}</p>
+                <p className="text-sm font-black text-slate-700 dark:text-slate-200">${item.totalPrice.toLocaleString()}</p>
               </div>
             ))}
           </div>

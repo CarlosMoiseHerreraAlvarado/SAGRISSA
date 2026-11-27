@@ -30,22 +30,22 @@ export default function ClientesAsignadosPage() {
   return (
     <MobilePage>
       <header className="px-6 md:px-0 pt-16 md:pt-0 pb-6 flex items-center gap-4 z-10 relative">
-        <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-slate-400 hover:text-brand-blue transition-colors">
+        <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-slate-400 hover:text-[#00A9F4] transition-colors">
           <ArrowLeft size={24} />
         </button>
         <div>
-          <h1 className="text-xl md:text-2xl font-black text-slate-800 tracking-tight">Mis Clientes</h1>
-          <p className="text-[10px] font-bold text-brand-blue uppercase tracking-widest">Cartera Asignada</p>
+          <h1 className="text-xl md:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Mis Clientes</h1>
+          <p className="text-[10px] font-bold text-[#00A9F4] uppercase tracking-widest">Cartera Asignada</p>
         </div>
       </header>
 
       <div className="px-6 md:px-0 z-10 relative mb-6">
-        <div className="flex items-center bg-white border border-slate-100 rounded-2xl px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15 transition-all">
-          <Search size={18} className="text-slate-300 mr-2" />
+        <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl px-4 py-3 shadow-sm dark:shadow-card-dark focus-within:ring-2 focus-within:ring-brand-blue/15 transition-all">
+          <Search size={18} className="text-slate-400 dark:text-slate-500 mr-2" />
           <input 
             type="text" 
             placeholder="Buscar cliente..." 
-            className="w-full text-sm font-medium text-slate-700 outline-none placeholder:text-slate-200"
+            className="w-full text-sm font-medium text-slate-700 dark:text-slate-100 bg-transparent outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -59,23 +59,23 @@ export default function ClientesAsignadosPage() {
           filtered.map((cliente) => (
             <div 
               key={cliente.customerId} 
-              className="bg-white border border-slate-50 p-6 rounded-[32px] shadow-sm hover:border-brand-blue/30 transition-all group cursor-pointer"
+              className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-6 rounded-[32px] shadow-sm dark:shadow-card-dark hover:border-[#00A9F4]/30 transition-all group cursor-pointer"
               onClick={() => navigate(`/app/pedidos/nuevo?clienteId=${cliente.customerId}`)}
             >
               <div className="flex justify-between items-start">
                 <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:bg-brand-blue/10 group-hover:text-brand-blue transition-colors">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-400 group-hover:bg-[#00A9F4]/10 group-hover:text-[#00A9F4] transition-colors">
                     <User size={24} />
                   </div>
                   <div>
-                    <h3 className="font-black text-slate-800 text-[15px]">{cliente.name}</h3>
+                    <h3 className="font-black text-slate-800 dark:text-white text-[15px]">{cliente.name}</h3>
                     <div className="flex items-center gap-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       <MapPin size={10} /> Cliente
                     </div>
                   </div>
                 </div>
                 <div className="text-right">
-                  <p className="text-[14px] font-black text-slate-700">${cliente.totalDebt.toLocaleString()}</p>
+                  <p className="text-[14px] font-black text-slate-700 dark:text-slate-200">${cliente.totalDebt.toLocaleString()}</p>
                   <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Saldo Actual</p>
                 </div>
               </div>

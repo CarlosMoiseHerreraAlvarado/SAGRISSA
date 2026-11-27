@@ -3,13 +3,31 @@ import { syncService } from '../../../core/api/sync.service';
 import type { BackendProducto, Product } from '../../../types';
 import { API_ENDPOINTS } from '../../../core/api/endpoints';
 
+const FAMILY_NAME_MAP: Record<string, string> = {
+  'A': 'Agrícola',
+  'V': 'Veterinaria',
+  'I': 'Industrial y Servicios',
+  'T': 'Talleres',
+  'P': 'Proyectos',
+  'GENERAL': 'Agrícola',
+  'Agricola': 'Agrícola',
+  'Agrícola': 'Agrícola',
+  'Veterinaria': 'Veterinaria',
+  'Industrial y Servicios': 'Industrial y Servicios',
+  'Talleres': 'Talleres',
+  'Proyectos': 'Proyectos'
+};
+
 function mapProducto(product: BackendProducto): Product {
+  const rawFamily = (product.familia ?? product.categoria ?? '').trim();
+  const normalizedFamily = FAMILY_NAME_MAP[rawFamily] || rawFamily || 'Industrial y Servicios';
+
   return {
-    id: product.codigo,
+    id: product.id ? String(product.id) : `${product.codigo}_${product.bodega || 'CENTRAL'}`,
     sku: product.codigo,
     name: product.nombre,
     description: product.descripcion ?? '',
-    family: product.familia ?? product.categoria ?? '',
+    family: normalizedFamily,
     division: product.division ?? undefined,
     clase: product.clase ?? undefined,
     fechaVencimiento: product.fechaVencimiento ?? undefined,
@@ -18,7 +36,7 @@ function mapProducto(product: BackendProducto): Product {
     lote: product.lote ?? undefined,
     price: product.precio,
     stock: product.stock ?? 0,
-    warehouse: product.bodega,
+    warehouse: product.bodega || 'Bodega PLAGUNA (SV)',
     presentation: product.presentacion
   };
 }
@@ -192,9 +210,10 @@ function toBackendProduct(product: Partial<Product>) {
 }
 
 export const catalogService = {
-  async getProducts(): Promise<Product[]> {
+  async getProducts(familia?: string): Promise<Product[]> {
     try {
-      const response = await fetchApi<BackendProducto[] | PagedApiResponse<BackendProducto>>(`${API_ENDPOINTS.productos}?pageNumber=1&pageSize=500`);
+      const query = familia && familia !== 'Todos' ? `&familia=${encodeURIComponent(familia)}` : '';
+      const response = await fetchApi<BackendProducto[] | PagedApiResponse<BackendProducto>>(`${API_ENDPOINTS.productos}?pageNumber=1&pageSize=500${query}`);
       const raw = Array.isArray(response) ? response : response.items ?? [];
       if (raw.length > 0) {
         const products = raw.map(mapProducto);

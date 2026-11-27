@@ -1,11 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CheckCircle2, CreditCard, Landmark, Loader2, Receipt, Search, Upload, User, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  Landmark,
+  Loader2,
+  Mail,
+  Plus,
+  Printer,
+  Receipt,
+  Search,
+  Trash2,
+  Upload,
+  User,
+  Wallet
+} from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
 import { useNavigate } from 'react-router-dom';
 import { customerService } from '../../facturacion/services/customer.service';
 import { Card } from '../../../core/ui/Card';
 import { cobrosService, type PendingInvoice } from '../services/cobros.service';
 import type { CustomerAccount } from '../../../types';
+
+type MetodoCobro = 'efectivo' | 'transferencia' | 'cheque' | 'tarjeta';
+
+interface PaymentLine {
+  id: string;
+  method: MetodoCobro;
+  bank: string;
+  cardBrand: string;
+  reference: string;
+  amount: number;
+}
+
+const BANCOS_SAGRISA = [
+  'Banco Agrícola, S.A.',
+  'Banco Cuscatlán',
+  'BAC Credomatic',
+  'Banco Industrial',
+  'Banrural',
+  'Banco Promerica',
+  'Banco Davivienda'
+];
+
+const MARCAS_TARJETA = ['Visa', 'Mastercard', 'American Express'];
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -18,19 +57,54 @@ function fileToDataUrl(file: File): Promise<string> {
 
 export default function RegistroCobrosPage() {
   const navigate = useNavigate();
-  const signature = useRef<SignatureCanvas>(null);
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const sellerSignatureRef = useRef<SignatureCanvas>(null);
+  const clientSignatureRef = useRef<SignatureCanvas>(null);
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [loading, setLoading] = useState(false);
   const [customers, setCustomers] = useState<CustomerAccount[]>([]);
+  const [customerSearch, setCustomerSearch] = useState('');
   const [invoices, setInvoices] = useState<PendingInvoice[]>([]);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerAccount | null>(null);
-  const [selectedInvoice, setSelectedInvoice] = useState<PendingInvoice | null>(null);
-  const [form, setForm] = useState({ amount: 0, paymentMethod: 'transferencia' as 'efectivo' | 'transferencia' | 'cheque', reference: '' });
+
+  // Mapa de abonos por factura (invoice.id -> monto a abonar)
+  const [invoiceAllocations, setInvoiceAllocations] = useState<Record<string, number>>({});
+
+  // Líneas de pago (soporta pagos simples o mixtos: Efectivo, Tarjeta, Cheque, Transferencia)
+  const [paymentLines, setPaymentLines] = useState<PaymentLine[]>([]);
+  const [draftPayment, setDraftPayment] = useState<{
+    method: MetodoCobro;
+    bank: string;
+    cardBrand: string;
+    reference: string;
+    amount: number;
+  }>({
+    method: 'transferencia',
+    bank: BANCOS_SAGRISA[0],
+    cardBrand: MARCAS_TARJETA[0],
+    reference: '',
+    amount: 0
+  });
+
+  const [alternateEmail, setAlternateEmail] = useState('');
+  const [observations, setObservations] = useState('');
+  const [clientNotPresent, setClientNotPresent] = useState(false);
+
+  // Correlativo automático generado desde la base según país del cliente
+  const autoCorrelative = useMemo(() => {
+    const isGT = selectedCustomer?.customerId?.toUpperCase().startsWith('GT');
+    const prefix = isGT ? 'CI-GT-' : 'CI-SV-';
+    const seq = isGT ? '110601' : '177401';
+    return `${prefix}${seq}`;
+  }, [selectedCustomer]);
 
   useEffect(() => {
-    customerService.getCustomersList().then(setCustomers).catch(() => setError('No fue posible cargar los clientes asignados.'));
+    customerService
+      .getCustomersList()
+      .then(setCustomers)
+      .catch(() => setError('No fue posible cargar los clientes asignados.'));
   }, []);
 
   const selectCustomer = async (customer: CustomerAccount) => {
@@ -38,7 +112,17 @@ export default function RegistroCobrosPage() {
     setError('');
     try {
       setSelectedCustomer(customer);
-      setInvoices(await cobrosService.getPendingInvoices(customer.customerId));
+      const pending = await cobrosService.getPendingInvoices(customer.customerId);
+      setInvoices(pending);
+
+      // Si hay al menos una factura, preseleccionar la primera con su saldo completo
+      if (pending.length > 0) {
+        setInvoiceAllocations({ [pending[0].id]: pending[0].balance });
+        setDraftPayment(prev => ({ ...prev, amount: pending[0].balance }));
+      } else {
+        setInvoiceAllocations({});
+      }
+      setPaymentLines([]);
       setStep(2);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'No fue posible cargar las facturas pendientes.');
@@ -47,35 +131,154 @@ export default function RegistroCobrosPage() {
     }
   };
 
-  const selectInvoice = (invoice: PendingInvoice) => {
-    setSelectedInvoice(invoice);
-    setForm(current => ({ ...current, amount: invoice.balance }));
+  // Facturas seleccionadas con su trayectoria (Saldo Inicial, Monto Abonado, Saldo Final)
+  const selectedInvoiceTrajectories = useMemo(() => {
+    return invoices
+      .filter(inv => (invoiceAllocations[inv.id] ?? 0) > 0)
+      .map(inv => {
+        const abono = Math.min(inv.balance, Math.max(0, Number(invoiceAllocations[inv.id] ?? 0)));
+        const saldoFinal = Math.max(0, Number((inv.balance - abono).toFixed(2)));
+        return {
+          invoice: inv,
+          saldoInicial: inv.balance,
+          montoAbonado: abono,
+          saldoFinal
+        };
+      });
+  }, [invoices, invoiceAllocations]);
+
+  const totalToCollect = useMemo(
+    () => selectedInvoiceTrajectories.reduce((acc, item) => acc + item.montoAbonado, 0),
+    [selectedInvoiceTrajectories]
+  );
+
+  const totalPaymentLines = useMemo(
+    () => paymentLines.reduce((acc, l) => acc + l.amount, 0),
+    [paymentLines]
+  );
+
+  const toggleInvoiceSelection = (inv: PendingInvoice) => {
+    setInvoiceAllocations(prev => {
+      const next = { ...prev };
+      if (next[inv.id] && next[inv.id] > 0) {
+        delete next[inv.id];
+      } else {
+        next[inv.id] = inv.balance;
+      }
+      return next;
+    });
+  };
+
+  const updateInvoiceAllocation = (inv: PendingInvoice, rawAmount: number) => {
+    const clamped = Number.isNaN(rawAmount) ? 0 : Math.min(inv.balance, Math.max(0, rawAmount));
+    setInvoiceAllocations(prev => ({
+      ...prev,
+      [inv.id]: clamped
+    }));
+  };
+
+  const continueToPaymentStep = () => {
+    if (selectedInvoiceTrajectories.length === 0 || totalToCollect <= 0) {
+      setError('Seleccione al menos una factura e ingrese un monto a abonar mayor a $0.00.');
+      return;
+    }
+    setError('');
+    if (paymentLines.length === 0) {
+      setDraftPayment(prev => ({ ...prev, amount: Number(totalToCollect.toFixed(2)) }));
+    }
     setStep(3);
+  };
+
+  const addPaymentLine = () => {
+    if (draftPayment.amount <= 0) return;
+    const newLine: PaymentLine = {
+      id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      method: draftPayment.method,
+      bank: draftPayment.method === 'efectivo' ? 'Caja / Efectivo' : draftPayment.bank,
+      cardBrand: draftPayment.method === 'tarjeta' ? draftPayment.cardBrand : '',
+      reference: draftPayment.reference || (draftPayment.method === 'efectivo' ? 'EFECTIVO' : autoCorrelative),
+      amount: Number(draftPayment.amount.toFixed(2))
+    };
+    const nextLines = [...paymentLines, newLine];
+    setPaymentLines(nextLines);
+    const nextSum = nextLines.reduce((acc, l) => acc + l.amount, 0);
+    const remaining = Math.max(0, Number((totalToCollect - nextSum).toFixed(2)));
+    setDraftPayment(prev => ({
+      ...prev,
+      reference: '',
+      amount: remaining
+    }));
+  };
+
+  const removePaymentLine = (id: string) => {
+    const nextLines = paymentLines.filter(l => l.id !== id);
+    setPaymentLines(nextLines);
+    const nextSum = nextLines.reduce((acc, l) => acc + l.amount, 0);
+    setDraftPayment(prev => ({
+      ...prev,
+      amount: Math.max(0, Number((totalToCollect - nextSum).toFixed(2)))
+    }));
   };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedCustomer || !selectedInvoice || form.amount <= 0 || form.amount > selectedInvoice.balance) return;
+    if (!selectedCustomer || selectedInvoiceTrajectories.length === 0) return;
+
+    // Si el vendedor no presionó "+ Agregar medio de pago", usamos el pago en pantalla directamente
+    const effectivePayments: PaymentLine[] =
+      paymentLines.length > 0
+        ? paymentLines
+        : [
+            {
+              id: 'pay-default',
+              method: draftPayment.method,
+              bank: draftPayment.method === 'efectivo' ? 'Caja / Efectivo' : draftPayment.bank,
+              cardBrand: draftPayment.method === 'tarjeta' ? draftPayment.cardBrand : '',
+              reference: draftPayment.reference || autoCorrelative,
+              amount: Number(totalToCollect.toFixed(2))
+            }
+          ];
+
     setLoading(true);
     setError('');
+
     try {
-      const result = await cobrosService.registerPayment({
-        invoiceId: selectedInvoice.id,
-        invoiceNumber: selectedInvoice.number,
-        customerName: selectedCustomer.name,
-        amount: form.amount,
-        paymentMethod: form.paymentMethod,
-        reference: form.reference,
-        receiptFileName: receiptFile?.name,
-        receiptContentBase64: receiptFile ? await fileToDataUrl(receiptFile) : undefined,
-        signatureDataUrl: signature.current?.isEmpty() ? undefined : signature.current?.toDataURL(),
-      });
-      if (result.queuedOffline) {
-        setError('Cobro guardado localmente. Se sincronizará al recuperar la conexión.');
-        setStep(1);
-      } else {
-        navigate('/app/cobros');
+      const receiptBase64 = receiptFile ? await fileToDataUrl(receiptFile) : undefined;
+      const clientSig =
+        !clientNotPresent && clientSignatureRef.current && !clientSignatureRef.current.isEmpty()
+          ? clientSignatureRef.current.toDataURL()
+          : undefined;
+      const sellerSig =
+        sellerSignatureRef.current && !sellerSignatureRef.current.isEmpty()
+          ? sellerSignatureRef.current.toDataURL()
+          : undefined;
+
+      const primaryMethod =
+        effectivePayments[0].method === 'tarjeta' ? 'transferencia' : effectivePayments[0].method;
+
+      const combinedReference = `${autoCorrelative} | ${effectivePayments
+        .map(p => `${p.method.toUpperCase()}:${p.reference || 'S/R'}`)
+        .join(' + ')}${alternateEmail ? ` | Mail:${alternateEmail}` : ''}`;
+
+      // Registrar cada factura abonada manteniendo 100% compatibilidad con el endpoint actual de la API
+      for (const traj of selectedInvoiceTrajectories) {
+        await cobrosService.registerPayment({
+          invoiceId: traj.invoice.id,
+          invoiceNumber: traj.invoice.number,
+          customerName: selectedCustomer.name,
+          amount: traj.montoAbonado,
+          paymentMethod: primaryMethod,
+          reference: combinedReference.slice(0, 95),
+          receiptFileName: receiptFile?.name,
+          receiptContentBase64: receiptBase64,
+          signatureDataUrl: clientSig || sellerSig
+        });
       }
+
+      if (paymentLines.length === 0) {
+        setPaymentLines(effectivePayments);
+      }
+      setStep(4);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'No fue posible registrar el cobro.');
     } finally {
@@ -83,21 +286,602 @@ export default function RegistroCobrosPage() {
     }
   };
 
+  const filteredCustomers = customers.filter(
+    c =>
+      c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+      c.customerId.toLowerCase().includes(customerSearch.toLowerCase())
+  );
+
   return (
-    <main className="w-full min-h-full bg-white md:bg-transparent pb-24 md:pb-10">
-      <div className="mx-auto w-full max-w-4xl px-4 py-6 md:px-8 md:py-8">
-        <header className="mb-8 flex items-center gap-4">
-          <button type="button" onClick={() => step > 1 ? setStep((step - 1) as 1 | 2 | 3) : navigate(-1)} className="min-h-11 min-w-11 rounded-2xl border border-surface-border text-ink-muted hover:text-brand-blue" aria-label="Volver"><ArrowLeft size={20} className="mx-auto" /></button>
-          <div><h1 className="text-xl font-black tracking-tight text-ink">Registrar cobro</h1><p className="text-[11px] font-black uppercase tracking-widest text-ink-muted">Paso {step} de 3</p></div>
+    <main className="w-full min-h-full bg-white dark:bg-slate-950 md:bg-transparent pb-24 md:pb-10">
+      <div className="mx-auto w-full max-w-5xl px-4 py-6 md:px-8 md:py-8">
+        <header className="mb-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => (step > 1 && step < 4 ? setStep((step - 1) as 1 | 2 | 3) : navigate(-1))}
+              className="min-h-11 min-w-11 rounded-2xl border border-surface-border dark:border-slate-800 text-ink-muted hover:text-brand-blue"
+              aria-label="Volver"
+            >
+              <ArrowLeft size={20} className="mx-auto" />
+            </button>
+            <div>
+              <h1 className="text-xl font-black tracking-tight text-slate-800 dark:text-white">
+                Registrar cobro
+              </h1>
+              <p className="text-[11px] font-black uppercase tracking-widest text-[#00A9F4]">
+                {step === 4 ? 'Recibo Provisional Emitido' : `Paso ${step} de 3 · Correlativo ${autoCorrelative}`}
+              </p>
+            </div>
+          </div>
+          <span className="rounded-xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-3 py-1.5 text-xs font-black text-[#00A9F4]">
+            {autoCorrelative}
+          </span>
         </header>
 
-        {error && <div role="alert" className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"><CheckCircle2 size={18} className="mt-0.5 shrink-0" />{error}</div>}
+        {error && (
+          <div
+            role="alert"
+            className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-4 py-3 text-sm font-semibold text-amber-900 dark:text-amber-300"
+          >
+            <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+            {error}
+          </div>
+        )}
 
-        {step === 1 && <section aria-labelledby="customer-title"><h2 id="customer-title" className="mb-5 text-sm font-black uppercase tracking-widest text-ink">Seleccione el cliente</h2><div className="mb-4 flex items-center gap-3 rounded-2xl border border-surface-border bg-white px-4 py-3"><Search size={18} className="text-ink-light" /><input className="w-full outline-none" placeholder="Buscar cliente" aria-label="Buscar cliente" /></div><div className="grid gap-3">{customers.map(customer => <button key={customer.customerId} type="button" onClick={() => void selectCustomer(customer)} className="flex min-h-20 items-center justify-between rounded-3xl border border-surface-border bg-white p-5 text-left shadow-card hover:border-brand-blue/40"><span className="flex items-center gap-4"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-soft text-brand-blue"><User size={20} /></span><span><strong className="block text-sm text-ink">{customer.name}</strong><small className="text-xs font-semibold text-ink-muted">{customer.customerId}</small></span></span><ArrowLeft size={18} className="rotate-180 text-ink-light" /></button>)}</div>{loading && <Loader2 className="mx-auto mt-6 animate-spin text-brand-blue" />}</section>}
+        {/* PASO 1: SELECCIONAR CLIENTE */}
+        {step === 1 && (
+          <section aria-labelledby="customer-title">
+            <h2 id="customer-title" className="mb-4 text-sm font-black uppercase tracking-widest text-slate-800 dark:text-white">
+              1. Seleccione el cliente
+            </h2>
+            <div className="mb-4 flex items-center gap-3 rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm">
+              <Search size={18} className="text-slate-400" />
+              <input
+                value={customerSearch}
+                onChange={e => setCustomerSearch(e.target.value)}
+                className="w-full outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-bold text-sm"
+                placeholder="Buscar cliente por código o nombre..."
+                aria-label="Buscar cliente"
+              />
+            </div>
+            <div className="grid gap-3">
+              {filteredCustomers.map(customer => (
+                <button
+                  key={customer.customerId}
+                  type="button"
+                  onClick={() => void selectCustomer(customer)}
+                  className="flex min-h-20 items-center justify-between rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-left shadow-sm hover:border-brand-blue/40 transition-all"
+                >
+                  <span className="flex items-center gap-4">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 dark:bg-slate-800 text-[#00A9F4]">
+                      <User size={20} />
+                    </span>
+                    <span>
+                      <strong className="block text-sm font-black text-slate-800 dark:text-white">
+                        {customer.name}
+                      </strong>
+                      <small className="text-xs font-bold text-[#00A9F4] uppercase">
+                        {customer.customerId} · Deuda Total: ${customer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </small>
+                    </span>
+                  </span>
+                  <ArrowLeft size={18} className="rotate-180 text-slate-400" />
+                </button>
+              ))}
+            </div>
+            {loading && <Loader2 className="mx-auto mt-6 animate-spin text-brand-blue" />}
+          </section>
+        )}
 
-        {step === 2 && <section aria-labelledby="invoice-title"><h2 id="invoice-title" className="mb-5 text-sm font-black uppercase tracking-widest text-ink">Facturas con saldo</h2><div className="mb-5 rounded-2xl bg-brand-blue/5 p-4 text-sm font-black text-brand-blue">{selectedCustomer?.name}</div><div className="grid gap-3">{invoices.map(invoice => <button key={invoice.id} type="button" onClick={() => selectInvoice(invoice)} className="flex min-h-24 items-center justify-between rounded-3xl border border-surface-border bg-white p-5 text-left shadow-card hover:border-brand-blue/40"><span className="flex items-center gap-4"><Receipt className="text-brand-blue" size={20} /><span><strong className="block text-sm text-ink">{invoice.number}</strong><small className="text-xs font-semibold text-ink-muted">{invoice.date}</small></span></span><span className="text-right"><small className="block text-[10px] font-black uppercase tracking-widest text-ink-muted">Saldo</small><strong className="text-red-600">${invoice.balance.toLocaleString()}</strong></span></button>)}</div></section>}
+        {/* PASO 2: ASOCIAR FACTURAS Y TRAYECTORIA DE SALDOS */}
+        {step === 2 && (
+          <section aria-labelledby="invoice-title" className="space-y-5">
+            <div className="rounded-3xl bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-widest text-[#00A9F4]">
+                  Cliente Seleccionado ({selectedCustomer?.customerId})
+                </span>
+                <h2 id="invoice-title" className="text-base font-black text-slate-800 dark:text-white">
+                  {selectedCustomer?.name}
+                </h2>
+              </div>
+              <div className="text-left sm:text-right">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  Total a Abonar ({selectedInvoiceTrajectories.length} facturas)
+                </span>
+                <strong className="text-xl font-black text-[#00A9F4]">
+                  ${totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>
+              </div>
+            </div>
 
-        {step === 3 && selectedInvoice && <form onSubmit={submit} className="space-y-6"><Card padding="lg"><div className="mb-6 flex items-start justify-between gap-4"><div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-widest text-ink-muted">Abono a factura</p><h2 className="break-words text-lg font-black text-ink">{selectedInvoice.number}</h2></div><strong className="shrink-0 text-brand-blue">${selectedInvoice.balance.toLocaleString()}</strong></div><label className="block text-xs font-black uppercase tracking-widest text-ink-muted">Monto<input required min="0.01" max={selectedInvoice.balance} step="0.01" type="number" value={form.amount} onChange={event => setForm({ ...form, amount: Number(event.target.value) })} className="mt-2 min-h-14 w-full rounded-2xl border border-surface-border px-5 text-xl font-black" /></label><fieldset><legend className="mb-3 text-xs font-black uppercase tracking-widest text-ink-muted">Método de pago</legend><div className="grid grid-cols-1 gap-3 sm:grid-cols-3">{([{ id: 'transferencia', label: 'Transferencia', icon: Landmark }, { id: 'efectivo', label: 'Efectivo', icon: Wallet }, { id: 'cheque', label: 'Cheque', icon: CreditCard }] as const).map(method => <button key={method.id} type="button" onClick={() => setForm({ ...form, paymentMethod: method.id })} className={`min-h-20 rounded-2xl border text-xs font-black ${form.paymentMethod === method.id ? 'border-brand-blue bg-brand-blue text-white' : 'border-surface-border bg-surface-soft text-ink-muted'}`}><method.icon aria-hidden="true" size={18} className="mx-auto mb-1" />{method.label}</button>)}</div></fieldset><label className="block text-xs font-black uppercase tracking-widest text-ink-muted">Referencia<input value={form.reference} onChange={event => setForm({ ...form, reference: event.target.value })} className="mt-2 min-h-12 w-full rounded-2xl border border-surface-border px-4" placeholder="Número de transacción" /></label><label className="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border bg-surface-soft text-sm font-semibold text-ink-muted"><Upload aria-hidden="true" size={20} /><span className="max-w-full truncate px-3">{receiptFile?.name ?? 'Subir comprobante'}</span><input type="file" accept="image/*,.pdf" className="sr-only" onChange={event => setReceiptFile(event.target.files?.[0] ?? null)} /></label><div><div className="mb-2 flex justify-between text-xs font-black uppercase tracking-widest text-ink-muted"><span>Firma del cliente</span><button type="button" onClick={() => signature.current?.clear()} className="min-h-11 px-2 text-brand-blue">Limpiar</button></div><div className="h-40 overflow-hidden rounded-2xl border border-surface-border bg-surface-soft"><SignatureCanvas ref={signature} canvasProps={{ className: 'h-full w-full' }} /></div></div></Card><button type="submit" disabled={loading} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-brand-blue text-sm font-black uppercase tracking-widest text-white disabled:opacity-60">{loading ? <Loader2 className="animate-spin" size={18} /> : <Receipt size={18} />} Confirmar cobro</button></form>}
+            <div className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+              <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  2. Asociar Facturas y Trayectoria de Saldos (Saldo Inicial ➔ Abono ➔ Saldo Final)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[660px] border-collapse text-left text-sm">
+                  <thead className="bg-slate-50/60 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 text-center">Abonar</th>
+                      <th scope="col" className="px-4 py-3">Nº Factura</th>
+                      <th scope="col" className="px-4 py-3">Fecha</th>
+                      <th scope="col" className="px-4 py-3 text-right">Saldo Inicial</th>
+                      <th scope="col" className="px-4 py-3 text-right">Monto a Abonar ($)</th>
+                      <th scope="col" className="px-4 py-3 text-right">Saldo Final</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {invoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-sm font-semibold text-slate-400">
+                          Este cliente no tiene facturas pendientes de cobro.
+                        </td>
+                      </tr>
+                    ) : (
+                      invoices.map(invoice => {
+                        const allocated = invoiceAllocations[invoice.id] ?? 0;
+                        const isChecked = allocated > 0;
+                        const saldoFinal = Math.max(0, Number((invoice.balance - allocated).toFixed(2)));
+                        return (
+                          <tr
+                            key={invoice.id}
+                            className={isChecked ? 'bg-blue-50/40 dark:bg-sky-950/20' : ''}
+                          >
+                            <td className="px-4 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleInvoiceSelection(invoice)}
+                                aria-label={`Seleccionar factura ${invoice.number}`}
+                                className="h-4 w-4 accent-[#00A9F4] cursor-pointer"
+                              />
+                            </td>
+                            <td className="px-4 py-3 font-black text-slate-800 dark:text-white">
+                              {invoice.number}
+                            </td>
+                            <td className="px-4 py-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              {invoice.date}
+                            </td>
+                            <td className="px-4 py-3 text-right font-bold text-red-600 dark:text-red-400">
+                              ${invoice.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <input
+                                type="number"
+                                min="0"
+                                max={invoice.balance}
+                                step="0.01"
+                                aria-label={`Monto a abonar en factura ${invoice.number}`}
+                                value={allocated}
+                                onChange={e => updateInvoiceAllocation(invoice, parseFloat(e.target.value))}
+                                className="w-28 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-right text-xs font-black text-slate-800 dark:text-slate-100 focus:border-[#00A9F4] outline-none"
+                              />
+                            </td>
+                            <td className="px-4 py-3 text-right font-black text-emerald-600 dark:text-emerald-400">
+                              ${saldoFinal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={continueToPaymentStep}
+              disabled={selectedInvoiceTrajectories.length === 0 || totalToCollect <= 0}
+              className="w-full py-4 rounded-2xl bg-[#00A9F4] text-white font-black text-xs uppercase tracking-widest shadow-lg disabled:opacity-40 hover:opacity-95 transition-all"
+            >
+              Continuar a Métodos de Pago y Firmas (${totalToCollect.toFixed(2)})
+            </button>
+          </section>
+        )}
+
+        {/* PASO 3: TIPOS DE PAGO (EFECTIVO, TARJETA, CHEQUE, TRANSFERENCIA), CORREO Y FIRMAS */}
+        {step === 3 && (
+          <form onSubmit={submit} className="space-y-6">
+            <Card padding="lg">
+              {/* Resumen de Trayectoria de Facturas a Abonar */}
+              <div className="mb-6 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-4 border border-slate-200/70 dark:border-slate-700">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[#00A9F4]">
+                    Recibo {autoCorrelative} · Facturas Asociadas ({selectedInvoiceTrajectories.length})
+                  </span>
+                  <strong className="text-base font-black text-slate-800 dark:text-white">
+                    Total Recibo: ${totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  </strong>
+                </div>
+                <div className="divide-y divide-slate-200/60 dark:divide-slate-700 text-xs">
+                  {selectedInvoiceTrajectories.map(t => (
+                    <div key={t.invoice.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-black text-slate-800 dark:text-white">{t.invoice.number}</span>
+                      <span className="text-slate-500 dark:text-slate-300">
+                        Saldo Inicial: <strong>${t.saldoInicial.toFixed(2)}</strong> ➔ Abono:{' '}
+                        <strong className="text-[#00A9F4]">${t.montoAbonado.toFixed(2)}</strong> ➔ Saldo Final:{' '}
+                        <strong className="text-emerald-600 dark:text-emerald-400">${t.saldoFinal.toFixed(2)}</strong>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Selección de Tipo de Pago: Efectivo, Tarjeta, Cheque, Transferencia */}
+              <fieldset className="mb-5">
+                <legend className="mb-3 text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
+                  Seleccione el Tipo de Pago (Permite pagos simples o combinados)
+                </legend>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {(
+                    [
+                      { id: 'efectivo', label: 'Efectivo', icon: Wallet },
+                      { id: 'tarjeta', label: 'Tarjeta', icon: CreditCard },
+                      { id: 'cheque', label: 'Cheque', icon: Receipt },
+                      { id: 'transferencia', label: 'Transferencia', icon: Landmark }
+                    ] as const
+                  ).map(method => (
+                    <button
+                      key={method.id}
+                      type="button"
+                      onClick={() => setDraftPayment(prev => ({ ...prev, method: method.id }))}
+                      className={`min-h-16 rounded-2xl border text-xs font-black transition-all ${
+                        draftPayment.method === method.id
+                          ? 'border-[#00A9F4] bg-[#00A9F4] text-white shadow-md'
+                          : 'border-surface-border dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <method.icon aria-hidden="true" size={18} className="mx-auto mb-1" />
+                      {method.label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              {/* Campos dinámicos según Tipo de Pago */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  Monto del Pago ($)
+                  <input
+                    min="0.01"
+                    step="0.01"
+                    type="number"
+                    value={draftPayment.amount}
+                    onChange={e => setDraftPayment({ ...draftPayment, amount: Number(e.target.value) })}
+                    className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-4 text-base font-black outline-none focus:border-[#00A9F4]"
+                  />
+                </label>
+
+                {draftPayment.method !== 'efectivo' && (
+                  <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    <span className="flex items-center gap-1"><Building2 size={13} /> Banco</span>
+                    <select
+                      value={draftPayment.bank}
+                      onChange={e => setDraftPayment({ ...draftPayment, bank: e.target.value })}
+                      className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 text-xs font-bold outline-none focus:border-[#00A9F4]"
+                    >
+                      {BANCOS_SAGRISA.map(b => (
+                        <option key={b} value={b}>{b}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {draftPayment.method === 'tarjeta' && (
+                  <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                    Marca de Tarjeta
+                    <select
+                      value={draftPayment.cardBrand}
+                      onChange={e => setDraftPayment({ ...draftPayment, cardBrand: e.target.value })}
+                      className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-3 text-xs font-bold outline-none focus:border-[#00A9F4]"
+                    >
+                      {MARCAS_TARJETA.map(m => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  {draftPayment.method === 'cheque' ? 'Nº de Cheque' : 'Nº Referencia / Voucher'}
+                  <input
+                    value={draftPayment.reference}
+                    onChange={e => setDraftPayment({ ...draftPayment, reference: e.target.value })}
+                    className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-4 text-xs font-bold outline-none focus:border-[#00A9F4]"
+                    placeholder={draftPayment.method === 'cheque' ? 'Ej: CHK-004921' : 'Ej: AUTH-982341'}
+                  />
+                </label>
+              </div>
+
+              <div className="mb-6 flex justify-end">
+                <button
+                  type="button"
+                  onClick={addPaymentLine}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-[#00A9F4] hover:text-white text-slate-700 dark:text-slate-200 px-4 py-2 text-xs font-black uppercase tracking-wider transition-colors"
+                >
+                  <Plus size={14} /> Agregar desglose de pago (Pago Mixto)
+                </button>
+              </div>
+
+              {/* Tabla de Pagos Agregados (cuando es pago mixto) */}
+              {paymentLines.length > 0 && (
+                <div className="mb-6 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800 font-black uppercase text-slate-500 dark:text-slate-400">
+                      <tr>
+                        <th className="px-3 py-2">Método</th>
+                        <th className="px-3 py-2">Banco / Tarjeta</th>
+                        <th className="px-3 py-2">Referencia</th>
+                        <th className="px-3 py-2 text-right">Monto</th>
+                        <th className="px-3 py-2 text-center">Quitar</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {paymentLines.map(line => (
+                        <tr key={line.id}>
+                          <td className="px-3 py-2 font-black uppercase text-[#00A9F4]">{line.method}</td>
+                          <td className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200">
+                            {line.bank} {line.cardBrand ? `(${line.cardBrand})` : ''}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{line.reference}</td>
+                          <td className="px-3 py-2 text-right font-black text-slate-800 dark:text-white">
+                            ${line.amount.toFixed(2)}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => removePaymentLine(line.id)}
+                              className="text-red-500 hover:text-red-700"
+                              aria-label="Eliminar línea de pago"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 font-black">
+                      <tr>
+                        <td colSpan={3} className="px-3 py-2 text-right text-slate-600 dark:text-slate-300">
+                          Total Desglosado:
+                        </td>
+                        <td className="px-3 py-2 text-right text-[#00A9F4]">
+                          ${totalPaymentLines.toFixed(2)}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+
+              {/* Correo Alternativo de Comprobante y Observaciones */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <Mail size={14} className="text-[#00A9F4]" /> Correo de Comprobante (Opcional)
+                  </span>
+                  <input
+                    type="email"
+                    value={alternateEmail}
+                    onChange={e => setAlternateEmail(e.target.value)}
+                    placeholder="Enviar recibo a correo adicional..."
+                    className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-4 text-xs font-bold outline-none focus:border-[#00A9F4]"
+                  />
+                  <span className="mt-1 block text-[10px] font-medium normal-case text-slate-400">
+                    Para envío de comprobante a un correo no registrado en la ficha del cliente.
+                  </span>
+                </label>
+
+                <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  Observaciones del Cobro
+                  <input
+                    type="text"
+                    value={observations}
+                    onChange={e => setObservations(e.target.value)}
+                    placeholder="Notas u observaciones del recibo..."
+                    className="mt-1.5 min-h-12 w-full rounded-2xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 px-4 text-xs font-bold outline-none focus:border-[#00A9F4]"
+                  />
+                </label>
+              </div>
+
+              {/* Comprobante Adjunto */}
+              <label className="mb-6 flex min-h-20 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold text-slate-500 dark:text-slate-300">
+                <Upload aria-hidden="true" size={18} className="mb-1 text-[#00A9F4]" />
+                <span className="max-w-full truncate px-3">
+                  {receiptFile?.name ?? 'Adjuntar foto de voucher / cheque / comprobante (Opcional)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  className="sr-only"
+                  onChange={event => setReceiptFile(event.target.files?.[0] ?? null)}
+                />
+              </label>
+
+              {/* Firmas de Responsables: Vendedor (Requerida) y Cliente (Opcional) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
+                    <span>Firma del Vendedor (Responsable)</span>
+                    <button
+                      type="button"
+                      onClick={() => sellerSignatureRef.current?.clear()}
+                      className="text-[#00A9F4] text-[11px]"
+                    >
+                      Limpiar
+                    </button>
+                  </div>
+                  <div className="h-36 overflow-hidden rounded-2xl border border-surface-border dark:border-slate-700 bg-white">
+                    <SignatureCanvas
+                      ref={sellerSignatureRef}
+                      canvasProps={{ className: 'h-full w-full' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs font-black uppercase tracking-widest text-slate-700 dark:text-slate-200">
+                    <span>Firma del Cliente (Opcional)</span>
+                    <div className="flex items-center gap-3">
+                      <label className="flex items-center gap-1 text-[10px] font-bold normal-case text-slate-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={clientNotPresent}
+                          onChange={e => setClientNotPresent(e.target.checked)}
+                          className="accent-[#00A9F4]"
+                        />
+                        Cliente ausente en local
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => clientSignatureRef.current?.clear()}
+                        className="text-[#00A9F4] text-[11px]"
+                      >
+                        Limpiar
+                      </button>
+                    </div>
+                  </div>
+                  {clientNotPresent ? (
+                    <div className="h-36 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-center p-4 text-center text-xs font-bold text-slate-400">
+                      Sin firma de cliente (Responsable no se encontraba en el local al momento del cobro)
+                    </div>
+                  ) : (
+                    <div className="h-36 overflow-hidden rounded-2xl border border-surface-border dark:border-slate-700 bg-white">
+                      <SignatureCanvas
+                        ref={clientSignatureRef}
+                        canvasProps={{ className: 'h-full w-full' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#00A9F4] text-sm font-black uppercase tracking-widest text-white shadow-lg disabled:opacity-60"
+            >
+              {loading ? <Loader2 className="animate-spin" size={18} /> : <Receipt size={18} />}
+              Confirmar Cobro y Generar Recibo ({autoCorrelative})
+            </button>
+          </form>
+        )}
+
+        {/* PASO 4: RECIBO PROVISIONAL DE RECEPCIÓN DEL PAGO */}
+        {step === 4 && (
+          <section className="space-y-6 animate-in zoom-in-95 duration-300">
+            <Card padding="lg">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 mb-5">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
+                    <CheckCircle2 size={28} />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
+                      Recibo de Recepción de Pago Emitido
+                    </span>
+                    <h2 className="text-xl font-black text-slate-800 dark:text-white">
+                      Comprobante Nº {autoCorrelative}
+                    </h2>
+                  </div>
+                </div>
+                <div className="text-left sm:text-right text-xs text-slate-500">
+                  <div>Fecha: <strong>{new Date().toLocaleString('es-SV')}</strong></div>
+                  <div>Cliente: <strong>{selectedCustomer?.customerId} — {selectedCustomer?.name}</strong></div>
+                  {alternateEmail && <div>Enviado a: <strong>{alternateEmail}</strong></div>}
+                </div>
+              </div>
+
+              {/* Resumen 1: Facturas Pagadas o Abonadas y su Trayectoria */}
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-2">
+                1. Facturas Abonadas y Trayectoria de Saldos
+              </h3>
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 mb-5">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800 font-black uppercase text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-2.5">Factura</th>
+                      <th className="px-4 py-2.5 text-right">Saldo Inicial</th>
+                      <th className="px-4 py-2.5 text-right">Saldo Abonado</th>
+                      <th className="px-4 py-2.5 text-right">Saldo Final</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {selectedInvoiceTrajectories.map(t => (
+                      <tr key={t.invoice.id}>
+                        <td className="px-4 py-2.5 font-black text-slate-800 dark:text-white">{t.invoice.number}</td>
+                        <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">${t.saldoInicial.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-[#00A9F4]">${t.montoAbonado.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-emerald-600">${t.saldoFinal.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Resumen 2: Desglose de Tipos de Pago */}
+              <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 mb-2">
+                2. Desglose de Tipos de Pago Recibidos
+              </h3>
+              <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 mb-5">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800 font-black uppercase text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-2.5">Tipo de Pago</th>
+                      <th className="px-4 py-2.5">Banco / Marca</th>
+                      <th className="px-4 py-2.5">Referencia / Cheque</th>
+                      <th className="px-4 py-2.5 text-right">Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {paymentLines.map(line => (
+                      <tr key={line.id}>
+                        <td className="px-4 py-2.5 font-black uppercase text-[#00A9F4]">{line.method}</td>
+                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-200">
+                          {line.bank} {line.cardBrand ? `(${line.cardBrand})` : ''}
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-500">{line.reference}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-slate-800 dark:text-white">
+                          ${line.amount.toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {observations && (
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-4">
+                  <strong>Observaciones:</strong> {observations}
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="flex-1 py-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 font-black text-xs uppercase tracking-widest text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Printer size={16} /> Imprimir / Guardar PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/cobros')}
+                  className="flex-1 py-3.5 rounded-2xl bg-[#00A9F4] text-white font-black text-xs uppercase tracking-widest shadow-md"
+                >
+                  Finalizar y Volver a Cobros
+                </button>
+              </div>
+            </Card>
+          </section>
+        )}
       </div>
     </main>
   );

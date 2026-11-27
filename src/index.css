@@ -125,9 +125,23 @@
   html.dark [class~='border-orange-100'],
   html.dark [class~='border-orange-200'] { border-color: #7c2d12; }
 
+  /* Blindaje integral de inputs, textareas y selects en Dark Mode */
+  html.dark input,
+  html.dark textarea,
+  html.dark select {
+    color: #f8fafc !important;
+  }
+
+  html.dark input[class~='bg-white'],
+  html.dark textarea[class~='bg-white'],
+  html.dark select[class~='bg-white'] {
+    background-color: #0f172a !important;
+    border-color: #334155 !important;
+  }
+
   html.dark input::placeholder,
   html.dark textarea::placeholder {
-    color: #94a3b8;
+    color: #64748b !important;
     opacity: 1;
   }
 

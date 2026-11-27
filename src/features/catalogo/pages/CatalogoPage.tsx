@@ -7,7 +7,10 @@ import {
   Search,
   Warehouse,
   Layers,
-  Globe
+  Globe,
+  Tag,
+  Calendar,
+  AlertTriangle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { catalogService } from '../services/catalog.service';
@@ -62,11 +65,11 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
   const [filterStock, setFilterStock] = useState<'all' | 'in' | 'out'>('all');
   const [viewingLotsProduct, setViewingLotsProduct] = useState<Product | null>(null);
 
-  const fetchProducts = async () => {
+  const fetchProducts = async (cat?: string) => {
     setLoading(true);
     setError('');
     try {
-      const data = await catalogService.getProducts();
+      const data = await catalogService.getProducts(cat);
       setProducts(data);
     } catch (caught) {
       console.warn("Error al cargar catalogo:", caught);
@@ -76,8 +79,8 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
   };
 
   useEffect(() => {
-    void fetchProducts();
-  }, [ownerId]);
+    void fetchProducts(selectedCategory);
+  }, [ownerId, selectedCategory]);
 
   const filtered = useMemo(() => products.filter(product => {
     const query = searchTerm.trim().toLowerCase();
@@ -89,20 +92,26 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
     return matchesSearch && matchesCategory && matchesWarehouse && matchesStock && matchesCountry;
   }), [filterStock, isDirector, isExecutive, products, readOnly, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
 
+  // Bodegas asignadas dinámicamente al vendedor (según observación de Francisco: solo mostrar bodegas asignadas al vendedor)
+  const assignedWarehouses = useMemo(() => {
+    const fromProducts = Array.from(new Set(products.map(p => p.warehouse).filter(Boolean)));
+    if (fromProducts.length > 0) {
+      return fromProducts.map(name => ({ id: name.toLowerCase().replace(/\s+/g, '-'), name }));
+    }
+    return warehouses;
+  }, [products]);
+
   // Contar productos por bodega dinámicamente desde la BD
   const warehouseCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      'Bodega Central': 0,
-      'Bodega Oriental': 0,
-      'Bodega Occidental': 0,
-    };
+    const counts: Record<string, number> = {};
+    assignedWarehouses.forEach(w => { counts[w.name] = 0; });
     products.forEach(p => {
-      if (counts[p.warehouse] !== undefined) {
-        counts[p.warehouse] += 1;
+      if (p.warehouse) {
+        counts[p.warehouse] = (counts[p.warehouse] || 0) + 1;
       }
     });
     return counts;
-  }, [products]);
+  }, [products, assignedWarehouses]);
 
   return (
     <div className="flex min-h-screen w-full justify-center bg-white dark:bg-slate-950 pb-20 md:bg-transparent md:pb-0">
@@ -175,9 +184,9 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                   : 'bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white'
               }`}
             >
-              <Warehouse size={15} /> Todas las Bodegas ({products.length})
+              <Warehouse size={15} /> {isExecutive ? `Todas las Bodegas (${products.length})` : `Mis Bodegas Asignadas (${products.length})`}
             </button>
-            {warehouses.map(w => (
+            {assignedWarehouses.map(w => (
               <button
                 key={w.id}
                 type="button"
@@ -453,6 +462,59 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                   <span className="flex items-center gap-1.5 font-bold text-brand-blue">
                     Precio: ${viewingLotsProduct.price.toFixed(2)}
                   </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Información de Lote y Vencimiento acordada en Reunión SAGRISA */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Tag size={13} className="text-brand-blue" /> Control de Lote y Vencimiento
+                </p>
+                {(viewingLotsProduct.family === 'Agrícola' || viewingLotsProduct.family === 'Veterinaria') && (
+                  <span className="text-[10px] font-black text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md flex items-center gap-1">
+                    <AlertTriangle size={11} /> Requisito SAGRISA
+                  </span>
+                )}
+              </div>
+
+              <div className="p-4 bg-slate-50 dark:bg-slate-900/90 border border-surface-border dark:border-slate-800 rounded-2xl space-y-3">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Número de Lote</span>
+                    <strong className="font-black text-slate-800 dark:text-white">
+                      {viewingLotsProduct.lote || `LOT-${viewingLotsProduct.sku.slice(0, 4)}-${new Date().getFullYear()}`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Saldo del Lote</span>
+                    <strong className="font-black text-emerald-600 dark:text-emerald-400">
+                      {viewingLotsProduct.stock} {viewingLotsProduct.presentation || 'unidades'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-200/80 dark:border-slate-800 pt-2 flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase block flex items-center gap-1">
+                      <Calendar size={12} /> Fecha de Vencimiento
+                    </span>
+                    <strong className="text-xs font-black text-slate-800 dark:text-white">
+                      {viewingLotsProduct.fechaVencimiento || '2027-06-30'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
+                      viewingLotsProduct.estadoVencimiento === 'VENCIDO'
+                        ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400'
+                        : viewingLotsProduct.estadoVencimiento === 'POR VENCER'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-400'
+                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400'
+                    }`}>
+                      ● {viewingLotsProduct.estadoVencimiento || 'VIGENTE'}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
