@@ -56,8 +56,8 @@ export default function FacturaDetailCliente() {
             <button
               type="button"
               aria-label="Volver"
-              className="-ml-2 min-h-11 min-w-11 rounded-full p-2 text-brand-blue transition-all hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue md:hidden"
-              onClick={() => navigate('/app/cliente/facturas')}
+              className="-ml-2 min-h-11 min-w-11 rounded-full p-2 text-brand-blue transition-all hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue"
+              onClick={() => navigate(-1)}
             >
               <ArrowLeft size={24} aria-hidden="true" />
             </button>

@@ -111,6 +111,7 @@ function App() {
                 <Route path="pedidos/nuevo" element={<NuevoPedidoPage />} />
               </Route>
               <Route path="facturas" element={<FacturasPage />} />
+              <Route path="facturas/:id" element={<FacturaDetailCliente />} />
 
 
             </Route>

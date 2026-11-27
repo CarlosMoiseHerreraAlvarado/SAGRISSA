@@ -9,13 +9,19 @@ import { API_ENDPOINTS } from '../../../core/api/endpoints';
  */
 type PagedApiResponse<T> = { items?: T[] };
 
-function mapCliente(c: BackendCliente): CustomerAccount {
+function mapCliente(c: any): CustomerAccount {
   return {
     customerId: c.codCliente,
     name: c.nomCliente,
-    dui: '',
+    dui: c.dui || '',
     totalDebt: Number(c.totalDeuda) || 0,
     availableCredit: Number(c.saldoCredito) || 0,
+    creditLimit: Number(c.montoCredito) || 0,
+    paymentTerm: c.tPago || c.tpago || '',
+    city: c.ciudad || '',
+    address: c.direccion || '',
+    phone: c.telefono || '',
+    email: c.correo || '',
     aging0to30: 0,
     aging31to60: 0,
     aging61to90: 0,

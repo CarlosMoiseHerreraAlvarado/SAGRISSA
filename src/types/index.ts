@@ -111,6 +111,12 @@ export interface CustomerAccount {
   dui: string;
   totalDebt: number;
   availableCredit: number;
+  creditLimit?: number;
+  paymentTerm?: string;
+  city?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   aging0to30: number;
   aging31to60: number;
   aging61to90: number;

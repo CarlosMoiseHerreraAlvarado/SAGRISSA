@@ -3,7 +3,16 @@ import { downloadApiFile, fetchApi } from '../../../core/api/api.config';
 export interface InvoiceItem { name: string; quantity: number; price: number; }
 export interface CreditNote { id: string; number: string; date: string; amount: number; reason: string; }
 export type InvoiceStatus = 'pending' | 'paid' | 'overdue';
-export interface InvoiceSummary { id: string; number: string; date: string; total: number; balance: number; status: InvoiceStatus; }
+export interface InvoiceSummary { 
+  id: string; 
+  number: string; 
+  date: string; 
+  dueDate?: string;
+  total: number; 
+  balance: number; 
+  status: InvoiceStatus; 
+  codCliente?: string;
+}
 export interface InvoiceDetail extends InvoiceSummary {
   orderNumber: string;
   dueDate: string;
@@ -21,8 +30,9 @@ export function getFacturaById(id: string): Promise<InvoiceDetail> {
   return fetchApi<InvoiceDetail>(`/invoices/${encodeURIComponent(id)}`);
 }
 
-export function getInvoices(): Promise<InvoiceSummary[]> {
-  return fetchApi<InvoiceSummary[]>('/invoices');
+export function getInvoices(codCliente?: string): Promise<InvoiceSummary[]> {
+  const query = codCliente ? `?codCliente=${encodeURIComponent(codCliente)}&pageSize=200` : '?pageSize=200';
+  return fetchApi<InvoiceSummary[]>(`/invoices${query}`);
 }
 
 export const facturaService = { getFacturaById, getInvoices };
