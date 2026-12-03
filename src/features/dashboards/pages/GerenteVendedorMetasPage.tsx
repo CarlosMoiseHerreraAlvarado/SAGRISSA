@@ -253,11 +253,11 @@ export default function GerenteVendedorMetasPage() {
                     PRESUPUESTO POR ÁREA
                   </h4>
                   <div className="overflow-x-auto rounded-2xl border border-surface-border dark:border-slate-800 bg-surface-soft/50 dark:bg-slate-800/50">
-                    <table className="w-full text-center text-xs">
+                    <table className="w-full min-w-[420px] text-center text-xs">
                       <thead>
                         <tr className="border-b border-surface-border dark:border-slate-800 text-ink-muted dark:text-slate-400 text-[10px] font-black tracking-wider uppercase">
                           {period.divisions.map(d => (
-                            <th key={d.code} className="py-2.5 px-3">
+                            <th key={d.code} className="whitespace-nowrap py-2.5 px-3">
                               {d.code}
                             </th>
                           ))}
@@ -266,7 +266,7 @@ export default function GerenteVendedorMetasPage() {
                       <tbody>
                         <tr className="font-black text-ink dark:text-white">
                           {period.divisions.map(d => (
-                            <td key={d.code} className="py-3 px-3">
+                            <td key={d.code} className="whitespace-nowrap py-3 px-3">
                               ${d.projection.toLocaleString()}
                             </td>
                           ))}
