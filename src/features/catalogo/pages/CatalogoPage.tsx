@@ -57,6 +57,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   // Promotor es solo lectura, pero sí debe filtrar por bodega/existencia y ver lotes.
   // Cliente (readOnly, no promotor) mantiene el comportamiento sin filtros.
   const canFilterInventory = !isExecutive && (!readOnly || isPromotor);
+  const canFilterWarehouse = !readOnly || isExecutive || isPromotor;
   const [selectedCountry, setSelectedCountry] = useState<'Todos' | 'SV' | 'GT'>('Todos');
   const canWrite = !readOnly && hasPermission(user?.permissions, 'catalog.write');
   const ownerId = user?.id ?? 'anonymous';
@@ -94,11 +95,11 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch = !query || product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query);
     const matchesCategory = selectedCategory === 'Todos' || product.family === selectedCategory;
-    const matchesWarehouse = !canFilterInventory || selectedWarehouse === 'Todos' || product.warehouse === selectedWarehouse;
+    const matchesWarehouse = !canFilterWarehouse || selectedWarehouse === 'Todos' || product.warehouse === selectedWarehouse;
     const matchesStock = !canFilterInventory || filterStock === 'all' || (filterStock === 'in' ? product.stock > 0 : product.stock === 0);
     const matchesCountry = !isDirector || selectedCountry === 'Todos' || product.pais === selectedCountry || (!product.pais && selectedCountry === 'SV');
     return matchesSearch && matchesCategory && matchesWarehouse && matchesStock && matchesCountry;
-  }), [canFilterInventory, filterStock, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
+  }), [canFilterInventory, canFilterWarehouse, filterStock, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
 
   const tableColumns = (hidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
   const isTableLayout = isExecutive || (readOnly && !isPromotor);
@@ -187,7 +188,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
             </div>
           )}
 
-          {(!readOnly || isExecutive || isPromotor) && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
+          {canFilterWarehouse && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
             <button
               type="button"
               onClick={() => setSelectedWarehouse('Todos')}
@@ -232,7 +233,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 onChange={e => setSearchTerm(e.target.value)} 
               />
             </div>
-            {canFilterInventory && (!readOnly || isPromotor) && <button
+            {canFilterInventory && <button
               type="button" 
               onClick={() => setShowFilters(true)} 
               className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-2xl border p-3 shadow-sm transition-all ${
@@ -369,6 +370,26 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     </p>
                   )}
 
+                  {isDirector && (
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                      <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
+                        {product.clase ?? 'General'}
+                      </span>
+                      <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
+                        Vence: {product.fechaVencimiento ?? '—'}
+                      </span>
+                      <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
+                        product.estadoVencimiento === 'VENCIDO'
+                          ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
+                          : product.estadoVencimiento === 'POR VENCER'
+                          ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
+                          : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
+                      }`}>
+                        {product.estadoVencimiento ?? 'VIGENTE'}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="mt-4 pt-3 border-t border-surface-border dark:border-slate-800 flex items-center justify-between text-xs">
                     {!hidePrices && (
                       <div>
@@ -403,7 +424,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       </div>
 
       {/* Modal de Filtros */}
-      {canFilterInventory && (!readOnly || isPromotor) && <BottomSheet open={showFilters} title="Filtros de Inventario" onClose={() => setShowFilters(false)}>
+      {canFilterInventory && <BottomSheet open={showFilters} title="Filtros de Inventario" onClose={() => setShowFilters(false)}>
         <div className="space-y-6">
           <fieldset>
             <legend className="mb-3 text-[10px] font-black uppercase tracking-widest text-slate-400">Disponibilidad en Existencia</legend>
@@ -436,7 +457,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       </BottomSheet>}
 
       {/* Modal de Ficha de Producto y Existencias desde BD */}
-      {!isExecutive && <BottomSheet
+      <BottomSheet
         open={Boolean(viewingLotsProduct)}
         title={`Ficha de Existencias`}
         onClose={() => setViewingLotsProduct(null)}
@@ -547,7 +568,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
           </div>
         )}
-      </BottomSheet>}
+      </BottomSheet>
 
     </div>
   );

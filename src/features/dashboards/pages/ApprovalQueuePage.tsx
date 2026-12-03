@@ -491,8 +491,8 @@ export default function ApprovalQueuePage({ title, subtitle }: Props) {
                     <p className="text-[11px] font-black uppercase tracking-widest text-ink dark:text-slate-200">
                       Detalle de Partidas ({selected.items.length} productos)
                     </p>
-                    <div className="border border-surface-border dark:border-slate-800 rounded-2xl overflow-hidden max-h-56 overflow-y-auto">
-                      <table className="w-full text-left text-xs">
+                    <div className="border border-surface-border dark:border-slate-800 rounded-2xl overflow-x-auto max-h-56 overflow-y-auto">
+                      <table className="w-full min-w-[440px] text-left text-xs">
                         <thead className="bg-surface-soft dark:bg-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400">
                           <tr>
                             <th className="p-3">Producto</th>
