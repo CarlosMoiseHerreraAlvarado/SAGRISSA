@@ -31,7 +31,7 @@ interface Props {
 export default function ApprovalQueuePage({ title, subtitle }: Props) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canDecide = hasPermission(user?.permissions, 'approvals.decide') || user?.role === 'gerente' || user?.role === 'director';
+  const canDecide = hasPermission(user?.permissions, 'approvals.decide') && user?.role !== 'director';
 
   const [items, setItems] = useState<ApprovalRequest[]>([]);
   const [selected, setSelected] = useState<ApprovalRequest | null>(null);

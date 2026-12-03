@@ -6,6 +6,7 @@ import { ProtectedRoute } from './features/auth/components/ProtectedRoute';
 import OnboardingPage from './features/auth/pages/OnboardingPage';
 import LoginPage from './features/auth/pages/LoginPage';
 import AppLayout from './core/layout/AppLayout';
+import { DEFAULT_ROUTES } from './core/routing/routes';
 
 // Páginas del Cliente
 const HomeCliente = lazy(() => import('./features/dashboards/pages/HomeCliente'));
@@ -39,11 +40,6 @@ const PedidoDetailVendedorPage = lazy(() => import('./features/dashboards/pages/
 const FacturasPage = lazy(() => import('./features/facturacion/pages/FacturasPage'));
 const GerenteMetasPage = lazy(() => import('./features/dashboards/pages/GerenteMetasPage'));
 const GerenteVendedorMetasPage = lazy(() => import('./features/dashboards/pages/GerenteVendedorMetasPage'));
-
-const DEFAULT_ROUTES = {
-  cliente: '/app/cliente/home', vendedor: '/app/vendedor/home', supervisor: '/app/supervisor/home',
-  gerente: '/app/gerente/home', director: '/app/director/home',
-} as const;
 
 function RootRedirect() {
   const { user } = useAuth();
@@ -158,6 +154,12 @@ function App() {
               <Route path="director/aprobaciones" element={<GerenteApprovalsPage />} />
               <Route path="director/reportes" element={<DirectorReportesPage />} />
               <Route path="director/facturas" element={<FacturasPage />} />
+            </Route>
+
+
+            {/* ─── Promotor (solo catálogo, lectura) ─── */}
+            <Route element={<ProtectedRoute allowedRoles={['promotor']} requiredPermissions="catalog.read" />}>
+              <Route path="promotor/catalogo" element={<CatalogoPage readOnly hidePrices />} />
             </Route>
 
 

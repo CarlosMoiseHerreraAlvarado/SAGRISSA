@@ -4,6 +4,7 @@ import { ArrowLeft, Loader2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { fetchApi } from '../../../core/api/api.config';
 import { ROLE_OFFLINE_CAPABILITIES, ROLE_PERMISSIONS } from '../../../core/auth/permissions';
+import { DEFAULT_ROUTES } from '../../../core/routing/routes';
 import type { BackendLoginResponse, Role, User } from '../../../types';
 import { trackEvent } from '../../../core/utils/appInsights';
 
@@ -19,14 +20,6 @@ type BackendLoginEnvelope = {
   data?: BackendLoginPayload;
 };
 
-const DEFAULT_ROUTES: Record<Role, string> = {
-  vendedor: '/app/vendedor/home',
-  supervisor: '/app/supervisor/home',
-  gerente: '/app/gerente/home',
-  director: '/app/director/home',
-  cliente: '/app/cliente/home',
-};
-
 function normalizeRole(value: string): Role {
   const role = value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const aliases: Record<string, Role> = {
@@ -40,6 +33,8 @@ function normalizeRole(value: string): Role {
     admin: 'gerente',
     director: 'director',
     director_general: 'director',
+    promotor: 'promotor',
+    promoter: 'promotor',
   };
 
   const normalized = aliases[role];

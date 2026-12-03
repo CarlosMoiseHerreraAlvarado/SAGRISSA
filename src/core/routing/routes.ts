@@ -17,6 +17,9 @@ export const APP_ROUTES = {
     cobros: '/app/cobros',
     nuevoCobro: '/app/cobros/nuevo',
   },
+  promotor: {
+    catalogo: '/app/promotor/catalogo',
+  },
 } as const;
 
 export const DEFAULT_ROUTES: Record<Role, string> = {
@@ -25,4 +28,5 @@ export const DEFAULT_ROUTES: Record<Role, string> = {
   supervisor: '/app/supervisor/home',
   gerente: '/app/gerente/home',
   director: '/app/director/home',
+  promotor: '/app/promotor/catalogo',
 };

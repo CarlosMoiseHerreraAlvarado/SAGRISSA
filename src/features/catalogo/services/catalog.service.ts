@@ -23,7 +23,7 @@ function mapProducto(product: BackendProducto): Product {
   const normalizedFamily = FAMILY_NAME_MAP[rawFamily] || rawFamily || 'Industrial y Servicios';
 
   return {
-    id: product.id ? String(product.id) : `${product.codigo}_${product.bodega || 'CENTRAL'}`,
+    id: `${product.codigo}_${product.bodega || 'CENTRAL'}`,
     sku: product.codigo,
     name: product.nombre,
     description: product.descripcion ?? '',

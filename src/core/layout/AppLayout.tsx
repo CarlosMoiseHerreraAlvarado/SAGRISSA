@@ -69,6 +69,10 @@ const NAV_CONFIG: Record<Role, NavItem[]> = {
     { label: 'Inventario', path: '/app/director/catalogo', Icon: Package },
     { label: 'Ajustes', path: APP_ROUTES.config, Icon: Settings },
   ],
+  promotor: [
+    { label: 'Catálogo', path: APP_ROUTES.promotor.catalogo, Icon: Package, permission: 'catalog.read' },
+    { label: 'Ajustes', path: APP_ROUTES.config, Icon: Settings },
+  ],
 };
 
 const MOBILE_PRIMARY_PATHS: Record<Role, string[]> = {
@@ -77,6 +81,7 @@ const MOBILE_PRIMARY_PATHS: Record<Role, string[]> = {
   supervisor: ['/app/supervisor/home', '/app/supervisor/metas', '/app/supervisor/aprobaciones', '/app/supervisor/catalogo'],
   gerente: ['/app/gerente/home', '/app/gerente/metas', '/app/gerente/aprobaciones', '/app/gerente/catalogo'],
   director: ['/app/director/home', '/app/director/analytics', '/app/director/catalogo', APP_ROUTES.config],
+  promotor: [APP_ROUTES.promotor.catalogo, APP_ROUTES.config],
 };
 
 export default function AppLayout() {

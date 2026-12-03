@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { WifiOff } from 'lucide-react';
 import type { Permission } from '../../../types';
 import { hasPermission } from '../../../core/auth/permissions';
+import { DEFAULT_ROUTES } from '../../../core/routing/routes';
 import { AUTH_EXPIRED_EVENT } from '../../../core/api/api.config';
 
 interface ProtectedRouteProps {
@@ -58,17 +59,17 @@ export const ProtectedRoute = ({ requiredClaims, requiredPermissions, allowedRol
 
   // VALIDACIÓN POR CLAIMS
   if (requiredPermissions && !hasPermission(user.permissions, requiredPermissions, 'every')) {
-    return <Navigate to={`/app/${user.role}/home`} state={{ reason: 'forbidden' }} replace />;
+    return <Navigate to={DEFAULT_ROUTES[user.role]} state={{ reason: 'forbidden' }} replace />;
   }
 
   if (requiredClaims && requiredClaims.length > 0) {
     const hasRequiredClaims = requiredClaims.some(claim => user.claims?.includes(claim));
     if (!hasRequiredClaims) {
-       return <Navigate to={`/app/${user.role}/home`} replace />;
+       return <Navigate to={DEFAULT_ROUTES[user.role]} replace />;
     }
   } else if (allowedRoles && !allowedRoles.includes(user.role)) {
     // Fallback legacy (por rol)
-    return <Navigate to={`/app/${user.role}/home`} replace />;
+    return <Navigate to={DEFAULT_ROUTES[user.role]} replace />;
   }
 
   return <Outlet />;
