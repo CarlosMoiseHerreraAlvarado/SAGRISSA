@@ -151,7 +151,6 @@ function App() {
               <Route path="director/metas" element={<GerenteMetasPage />} />
               <Route path="director/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
               <Route path="director/catalogo" element={<CatalogoPage />} />
-              <Route path="director/aprobaciones" element={<GerenteApprovalsPage />} />
               <Route path="director/reportes" element={<DirectorReportesPage />} />
               <Route path="director/facturas" element={<FacturasPage />} />
             </Route>

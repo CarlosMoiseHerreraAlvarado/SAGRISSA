@@ -72,6 +72,8 @@ export default function ApprovalQueuePage({ title, subtitle }: Props) {
       .finally(() => setLoading(false));
   };
 
+  // Carga inicial vía API; el setState vive en loadData.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(loadData, []);
 
   // Filtrado reactivo
@@ -285,18 +287,20 @@ export default function ApprovalQueuePage({ title, subtitle }: Props) {
               
               {/* Select All Checkbox on Tablet/PC */}
               <div className="hidden md:flex items-center justify-between px-2 pb-1">
-                <button 
-                  type="button" 
-                  onClick={toggleSelectAll}
-                  className="flex items-center gap-2 text-xs font-bold text-ink-muted dark:text-slate-400 hover:text-brand-blue"
-                >
-                  {selectedIds.length > 0 && selectedIds.length === filteredItems.filter(x => x.status === 'pending').length ? (
-                    <CheckSquare size={16} className="text-brand-blue" />
-                  ) : (
-                    <Square size={16} />
-                  )}
-                  Seleccionar pendientes
-                </button>
+                {canDecide ? (
+                  <button 
+                    type="button" 
+                    onClick={toggleSelectAll}
+                    className="flex items-center gap-2 text-xs font-bold text-ink-muted dark:text-slate-400 hover:text-brand-blue"
+                  >
+                    {selectedIds.length > 0 && selectedIds.length === filteredItems.filter(x => x.status === 'pending').length ? (
+                      <CheckSquare size={16} className="text-brand-blue" />
+                    ) : (
+                      <Square size={16} />
+                    )}
+                    Seleccionar pendientes
+                  </button>
+                ) : <span />}
                 <span className="text-[11px] font-bold text-slate-400">
                   {filteredItems.length} resultado(s)
                 </span>

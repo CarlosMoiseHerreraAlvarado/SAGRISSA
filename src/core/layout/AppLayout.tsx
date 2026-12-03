@@ -89,11 +89,14 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [failedCount, setFailedCount] = useState(0);
   const [syncMessage, setSyncMessage] = useState('');
+  // El panel "Más" se cierra solo al cambiar de ruta: su estado se deriva del pathname.
+  const [moreOpenPath, setMoreOpenPath] = useState<string | null>(null);
+  const isMoreOpen = moreOpenPath === location.pathname;
+  const setIsMoreOpen = (open: boolean) => setMoreOpenPath(open ? location.pathname : null);
 
   useOfflineSync();
 
@@ -119,10 +122,6 @@ export default function AppLayout() {
       window.removeEventListener('offline', updateStatus);
     };
   }, []);
-
-  useEffect(() => {
-    setIsMoreOpen(false);
-  }, [location.pathname]);
 
   const handleManualSync = async () => {
     if (!isOnline || isSyncing) return;

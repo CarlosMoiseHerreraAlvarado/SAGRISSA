@@ -55,7 +55,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const isPromotor = user?.role === 'promotor';
   const isExecutive = isGerente || isDirector;
   // Promotor es solo lectura, pero sí debe filtrar por bodega/existencia y ver lotes.
-  const canFilterInventory = !isExecutive;
+  // Cliente (readOnly, no promotor) mantiene el comportamiento sin filtros.
+  const canFilterInventory = !isExecutive && (!readOnly || isPromotor);
   const [selectedCountry, setSelectedCountry] = useState<'Todos' | 'SV' | 'GT'>('Todos');
   const canWrite = !readOnly && hasPermission(user?.permissions, 'catalog.write');
   const ownerId = user?.id ?? 'anonymous';
@@ -84,6 +85,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   };
 
   useEffect(() => {
+    // Carga inicial del catálogo: el setState ocurre dentro del fetch.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchProducts(selectedCategory);
   }, [ownerId, selectedCategory]);
 
@@ -98,6 +101,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   }), [canFilterInventory, filterStock, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
 
   const tableColumns = (hidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
+  const isTableLayout = isExecutive || (readOnly && !isPromotor);
 
   // Bodegas asignadas dinámicamente al vendedor (según observación de Francisco: solo mostrar bodegas asignadas al vendedor)
   const assignedWarehouses = useMemo(() => {
@@ -128,14 +132,16 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
         <header className="z-40 flex flex-col gap-4 pb-2 pt-6 md:pt-0">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <button 
-                type="button" 
-                onClick={() => navigate(-1)} 
-                className="-ml-2 min-h-11 min-w-11 rounded-xl p-2 text-slate-500 hover:text-brand-blue md:hidden" 
-                aria-label="Volver"
-              >
-                <ArrowLeft size={20} />
-              </button>
+              {!isPromotor && (
+                <button 
+                  type="button" 
+                  onClick={() => navigate(-1)} 
+                  className="-ml-2 min-h-11 min-w-11 rounded-xl p-2 text-slate-500 hover:text-brand-blue md:hidden" 
+                  aria-label="Volver"
+                >
+                  <ArrowLeft size={20} />
+                </button>
+              )}
               <div>
                 <h1 className="truncate text-2xl font-black tracking-tight text-slate-800 dark:text-white md:text-3xl">
                   {readOnly ? 'Catálogo de productos' : 'Inventario & Catálogo'}
@@ -191,7 +197,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   : 'bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white'
               }`}
             >
-              <Warehouse size={15} /> {isExecutive ? `Todas las Bodegas (${products.length})` : `Mis Bodegas Asignadas (${products.length})`}
+              <Warehouse size={15} /> {(isExecutive || isPromotor) ? `Todas las Bodegas (${products.length})` : `Mis Bodegas Asignadas (${products.length})`}
             </button>
             {assignedWarehouses.map(w => (
               <button
@@ -266,7 +272,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
         {/* Products Grid from Database */}
         <div className="z-10 flex-1 overflow-y-auto pb-32 scrollbar-hide">
-          {(isExecutive || (readOnly && !isPromotor)) ? <div className="overflow-x-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 scrollbar-hide">
+          {isTableLayout && <div className="hidden overflow-x-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 scrollbar-hide md:block">
             <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead className="bg-surface-soft text-[10px] font-black uppercase tracking-wider text-ink-muted dark:bg-slate-800">
                 <tr>
@@ -327,7 +333,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 )}
               </tbody>
             </table>
-          </div> : <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          </div>}
+          <div className={`grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 ${isTableLayout ? 'md:hidden' : ''}`}>
             {loading ? Array.from({ length: 6 }, (_, idx) => (
               <div key={idx} className="p-4 rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex gap-4">
                 <Skeleton className="h-20 w-20 shrink-0 rounded-2xl" />
@@ -390,7 +397,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 </div>
               </article>
             ))}
-          </div>}
+          </div>
         </div>
 
       </div>
@@ -429,7 +436,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       </BottomSheet>}
 
       {/* Modal de Ficha de Producto y Existencias desde BD */}
-      {(!readOnly && !isGerente) && <BottomSheet
+      {!isExecutive && <BottomSheet
         open={Boolean(viewingLotsProduct)}
         title={`Ficha de Existencias`}
         onClose={() => setViewingLotsProduct(null)}
@@ -468,9 +475,11 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   <span className="flex items-center gap-1.5">
                     <Warehouse size={13} className="text-brand-blue" /> {viewingLotsProduct.warehouse}
                   </span>
-                  <span className="flex items-center gap-1.5 font-bold text-brand-blue">
-                    Precio: ${viewingLotsProduct.price.toFixed(2)}
-                  </span>
+                  {!hidePrices && (
+                    <span className="flex items-center gap-1.5 font-bold text-brand-blue">
+                      Precio: ${viewingLotsProduct.price.toFixed(2)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
