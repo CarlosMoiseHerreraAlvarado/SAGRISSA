@@ -12,6 +12,7 @@ import {
   Package,
   RefreshCcw,
   Settings,
+  Target,
   Users,
   WifiOff,
 } from 'lucide-react';
@@ -65,6 +66,7 @@ const NAV_CONFIG: Record<Role, NavItem[]> = {
   ],
   director: [
     { label: 'Inicio', path: '/app/director/home', Icon: Home },
+    { label: 'Metas', path: '/app/director/metas', Icon: Target },
     { label: 'Reportes', path: '/app/director/analytics', Icon: BarChart3 },
     { label: 'Inventario', path: '/app/director/catalogo', Icon: Package },
     { label: 'Ajustes', path: APP_ROUTES.config, Icon: Settings },
@@ -80,7 +82,7 @@ const MOBILE_PRIMARY_PATHS: Record<Role, string[]> = {
   vendedor: [APP_ROUTES.vendedor.home, APP_ROUTES.vendedor.catalogo, APP_ROUTES.vendedor.pedidos, APP_ROUTES.vendedor.cobros],
   supervisor: ['/app/supervisor/home', '/app/supervisor/metas', '/app/supervisor/aprobaciones', '/app/supervisor/catalogo'],
   gerente: ['/app/gerente/home', '/app/gerente/metas', '/app/gerente/aprobaciones', '/app/gerente/catalogo'],
-  director: ['/app/director/home', '/app/director/analytics', '/app/director/catalogo', APP_ROUTES.config],
+  director: ['/app/director/home', '/app/director/metas', '/app/director/analytics', '/app/director/catalogo'],
   promotor: [APP_ROUTES.promotor.catalogo, APP_ROUTES.config],
 };
 

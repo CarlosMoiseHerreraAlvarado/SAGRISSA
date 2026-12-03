@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, Calendar, Loader2 } from 'lucide-react';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { goalsService, type DivisionGoal, type SellerPerformance } from '../services/goals.service';
 
@@ -20,6 +21,8 @@ interface PeriodBlock {
 export default function GerenteVendedorMetasPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const metasBasePath = user?.role === 'director' ? '/app/director/metas' : '/app/gerente/metas';
 
   const [loading, setLoading] = useState(true);
   const [seller, setSeller] = useState<SellerPerformance | null>(null);
@@ -124,7 +127,7 @@ export default function GerenteVendedorMetasPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigate('/app/gerente/metas')}
+            onClick={() => navigate(metasBasePath)}
             className="p-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-ink dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all shadow-sm"
             title="Volver a Metas"
           >

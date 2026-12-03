@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function GerenteMetasPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const metasBasePath = user?.role === 'director' ? '/app/director/metas' : '/app/gerente/metas';
   const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
   const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
   const [periodType, setPeriodType] = useState<'mensual' | 'trimestral' | 'anual'>('mensual');
@@ -276,7 +279,7 @@ export default function GerenteMetasPage() {
                   return !q || seller.name.toLowerCase().includes(q) || seller.code.toLowerCase().includes(q);
                 })
                 .map(seller => (
-                <div key={seller.id} className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer" onClick={() => navigate(`/app/gerente/metas/vendedor/${encodeURIComponent(seller.code || seller.id)}`)}>
+                <div key={seller.id} className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer" onClick={() => navigate(`${metasBasePath}/vendedor/${encodeURIComponent(seller.code || seller.id)}`)}>
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-brand-blue/10 text-brand-blue flex items-center justify-center font-black text-xs">
                       {seller.name.split(' ').map(n => n[0]).slice(0, 2).join('')}

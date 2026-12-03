@@ -28,16 +28,11 @@ const GerenteApprovalsPage = lazy(() => import('./features/dashboards/pages/Gere
 const SupervisorEquipoPage = lazy(() => import('./features/dashboards/pages/SupervisorEquipoPage'));
 const SupervisorMetasPage = lazy(() => import('./features/dashboards/pages/SupervisorMetasPage'));
 const DirectorAnalyticsPage = lazy(() => import('./features/dashboards/pages/DirectorAnalyticsPage'));
-const RoleAnalyticsPage = lazy(() => import('./features/dashboards/pages/RoleAnalyticsPage'));
-const DirectorReportesPage = lazy(() => import('./features/dashboards/pages/DirectorReportesPage'));
 const ProfilePage = lazy(() => import('./features/auth/pages/ProfilePage'));
 const HistorialPagosPage = lazy(() => import('./features/cobros/pages/HistorialPagosPage'));
 const RegistroCobrosPage = lazy(() => import('./features/cobros/pages/RegistroCobrosPage'));
-const CarteraPage = lazy(() => import('./features/cartera/pages/CarteraPage'));
-const VendedorReportesPage = lazy(() => import('./features/dashboards/pages/VendedorReportesPage'));
 const ClientesAsignadosPage = lazy(() => import('./features/dashboards/pages/ClientesAsignadosPage'));
 const PedidoDetailVendedorPage = lazy(() => import('./features/dashboards/pages/PedidoDetailVendedorPage'));
-const FacturasPage = lazy(() => import('./features/facturacion/pages/FacturasPage'));
 const GerenteMetasPage = lazy(() => import('./features/dashboards/pages/GerenteMetasPage'));
 const GerenteVendedorMetasPage = lazy(() => import('./features/dashboards/pages/GerenteVendedorMetasPage'));
 
@@ -91,12 +86,10 @@ function App() {
             <Route element={<ProtectedRoute allowedRoles={['vendedor']} requiredPermissions="orders.read" />}>
               <Route path="vendedor/home" element={<DashboardVendedor />} />
               <Route path="clientes" element={<ClientesAsignadosPage />} />
-              <Route path="cartera" element={<CarteraPage />} />
               <Route path="cobros" element={<HistorialPagosPage />} />
               <Route element={<ProtectedRoute requiredPermissions={['collections.read', 'collections.create']} />}>
                 <Route path="cobros/nuevo" element={<RegistroCobrosPage />} />
               </Route>
-              <Route path="reportes" element={<VendedorReportesPage />} />
               <Route element={<ProtectedRoute requiredPermissions="catalog.read" />}>
                 <Route path="vendedor/catalogo" element={<CatalogoPage />} />
               </Route>
@@ -106,7 +99,6 @@ function App() {
               <Route element={<ProtectedRoute requiredPermissions="orders.create" />}>
                 <Route path="pedidos/nuevo" element={<NuevoPedidoPage />} />
               </Route>
-              <Route path="facturas" element={<FacturasPage />} />
               <Route path="facturas/:id" element={<FacturaDetailCliente />} />
 
 
@@ -117,14 +109,10 @@ function App() {
               <Route path="supervisor/home" element={<DashboardSupervisor />} />
               <Route path="supervisor/equipo" element={<SupervisorEquipoPage />} />
               <Route path="supervisor/metas" element={<SupervisorMetasPage />} />
-              <Route element={<ProtectedRoute requiredPermissions="analytics.read" />}>
-                <Route path="supervisor/analytics" element={<RoleAnalyticsPage title="Analytics de supervisión" subtitle="Seguimiento del equipo y cartera" />} />
-              </Route>
               <Route element={<ProtectedRoute requiredPermissions="approvals.read" />}>
                 <Route path="supervisor/aprobaciones" element={<SupervisorApprovalsPage />} />
               </Route>
               <Route path="supervisor/catalogo" element={<CatalogoPage />} />
-              <Route path="supervisor/facturas" element={<FacturasPage />} />
             </Route>
 
 
@@ -137,11 +125,6 @@ function App() {
               <Route path="gerente/metas" element={<GerenteMetasPage />} />
               <Route path="gerente/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
               <Route path="gerente/catalogo" element={<CatalogoPage />} />
-              <Route element={<ProtectedRoute requiredPermissions="analytics.read" />}>
-                <Route path="gerente/analytics" element={<RoleAnalyticsPage title="Analytics gerencial" subtitle="Ventas, facturación y cobros consolidados" />} />
-              </Route>
-              <Route path="gerente/reportes" element={<DirectorReportesPage />} />
-              <Route path="gerente/facturas" element={<FacturasPage />} />
             </Route>
 
 
@@ -152,8 +135,6 @@ function App() {
               <Route path="director/metas" element={<GerenteMetasPage />} />
               <Route path="director/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
               <Route path="director/catalogo" element={<CatalogoPage />} />
-              <Route path="director/reportes" element={<DirectorReportesPage />} />
-              <Route path="director/facturas" element={<FacturasPage />} />
             </Route>
 
 
