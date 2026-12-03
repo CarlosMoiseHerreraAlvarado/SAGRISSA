@@ -22,6 +22,8 @@ import { hasPermission } from '../../../core/auth/permissions';
 
 interface CatalogoPageProps {
   readOnly?: boolean;
+  /** Oculta los precios (p. ej. Promotor) sin quitar filtros de inventario. */
+  hidePrices?: boolean;
 }
 
 const categories = ['Todos', 'Agrícola', 'Veterinaria', 'Industrial y Servicios', 'Proyectos', 'Talleres'];
@@ -45,12 +47,15 @@ function ProductStatus({ product }: { product: Product }) {
   return <span className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">{product.stock} un.</span>;
 }
 
-export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
+export default function CatalogoPage({ readOnly = false, hidePrices = false }: CatalogoPageProps) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const isGerente = user?.role === 'gerente';
   const isDirector = user?.role === 'director';
+  const isPromotor = user?.role === 'promotor';
   const isExecutive = isGerente || isDirector;
+  // Promotor es solo lectura, pero sí debe filtrar por bodega/existencia y ver lotes.
+  const canFilterInventory = !isExecutive;
   const [selectedCountry, setSelectedCountry] = useState<'Todos' | 'SV' | 'GT'>('Todos');
   const canWrite = !readOnly && hasPermission(user?.permissions, 'catalog.write');
   const ownerId = user?.id ?? 'anonymous';
@@ -86,11 +91,13 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch = !query || product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query);
     const matchesCategory = selectedCategory === 'Todos' || product.family === selectedCategory;
-    const matchesWarehouse = readOnly || isExecutive || selectedWarehouse === 'Todos' || product.warehouse === selectedWarehouse;
-    const matchesStock = readOnly || isExecutive || filterStock === 'all' || (filterStock === 'in' ? product.stock > 0 : product.stock === 0);
+    const matchesWarehouse = !canFilterInventory || selectedWarehouse === 'Todos' || product.warehouse === selectedWarehouse;
+    const matchesStock = !canFilterInventory || filterStock === 'all' || (filterStock === 'in' ? product.stock > 0 : product.stock === 0);
     const matchesCountry = !isDirector || selectedCountry === 'Todos' || product.pais === selectedCountry || (!product.pais && selectedCountry === 'SV');
     return matchesSearch && matchesCategory && matchesWarehouse && matchesStock && matchesCountry;
-  }), [filterStock, isDirector, isExecutive, products, readOnly, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
+  }), [canFilterInventory, filterStock, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
+
+  const tableColumns = (hidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
 
   // Bodegas asignadas dinámicamente al vendedor (según observación de Francisco: solo mostrar bodegas asignadas al vendedor)
   const assignedWarehouses = useMemo(() => {
@@ -174,7 +181,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
             </div>
           )}
 
-          {(!readOnly || isExecutive) && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
+          {(!readOnly || isExecutive || isPromotor) && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
             <button
               type="button"
               onClick={() => setSelectedWarehouse('Todos')}
@@ -219,7 +226,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                 onChange={e => setSearchTerm(e.target.value)} 
               />
             </div>
-            {(!readOnly && !isExecutive) && <button
+            {canFilterInventory && (!readOnly || isPromotor) && <button
               type="button" 
               onClick={() => setShowFilters(true)} 
               className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-2xl border p-3 shadow-sm transition-all ${
@@ -259,7 +266,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
 
         {/* Products Grid from Database */}
         <div className="z-10 flex-1 overflow-y-auto pb-32 scrollbar-hide">
-          {(readOnly || isExecutive) ? <div className="overflow-x-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 scrollbar-hide">
+          {(isExecutive || (readOnly && !isPromotor)) ? <div className="overflow-x-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 scrollbar-hide">
             <table className="w-full min-w-[760px] border-collapse text-left text-sm">
               <thead className="bg-surface-soft text-[10px] font-black uppercase tracking-wider text-ink-muted dark:bg-slate-800">
                 <tr>
@@ -269,7 +276,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                   <th scope="col" className="px-4 py-3">Familia</th>
                   {user?.country !== 'GT' && <th scope="col" className="px-4 py-3">División</th>}
                   <th scope="col" className="px-4 py-3">Presentación</th>
-                  <th scope="col" className="px-4 py-3">Precio</th>
+                  {!hidePrices && <th scope="col" className="px-4 py-3">Precio</th>}
                   <th scope="col" className="px-4 py-3">Existencia</th>
                   {isDirector && <th scope="col" className="px-4 py-3">Vencimiento</th>}
                   {isDirector && <th scope="col" className="px-4 py-3">Estado</th>}
@@ -278,7 +285,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
               <tbody className="divide-y divide-surface-border dark:divide-slate-800">
                 {loading ? Array.from({ length: 5 }, (_, idx) => (
                   <tr key={idx}>
-                    <td colSpan={6 + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0)} className="px-4 py-3">
+                    <td colSpan={tableColumns} className="px-4 py-3">
                       <Skeleton className="h-5 w-full" />
                     </td>
                   </tr>
@@ -293,7 +300,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.family}</td>
                     {user?.country !== 'GT' && <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.division ?? '—'}</td>}
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.presentation}</td>
-                    <td className="whitespace-nowrap px-4 py-3 font-bold">${product.price.toFixed(2)}</td>
+                    {!hidePrices && <td className="whitespace-nowrap px-4 py-3 font-bold">${product.price.toFixed(2)}</td>}
                     <td className="whitespace-nowrap px-4 py-3"><ProductStatus product={product} /></td>
                     {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
                     {isDirector && (
@@ -313,7 +320,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                 ))}
                 {!loading && filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6 + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0)} className="px-4 py-12 text-center text-sm font-semibold text-ink-muted">
+                    <td colSpan={tableColumns} className="px-4 py-12 text-center text-sm font-semibold text-ink-muted">
                       No se encontraron productos con los filtros aplicados.
                     </td>
                   </tr>
@@ -356,13 +363,15 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
                   )}
 
                   <div className="mt-4 pt-3 border-t border-surface-border dark:border-slate-800 flex items-center justify-between text-xs">
-                    <div>
-                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
-                      <strong className="text-base font-black text-slate-800 dark:text-white">
-                        ${product.price.toFixed(2)}
-                      </strong>
-                    </div>
-                    <div className="text-right">
+                    {!hidePrices && (
+                      <div>
+                        <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
+                        <strong className="text-base font-black text-slate-800 dark:text-white">
+                          ${product.price.toFixed(2)}
+                        </strong>
+                      </div>
+                    )}
+                    <div className={hidePrices ? 'text-left' : 'text-right'}>
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">Bodega</span>
                       <span className="font-bold text-brand-blue">{product.warehouse}</span>
                     </div>
@@ -387,7 +396,7 @@ export default function CatalogoPage({ readOnly = false }: CatalogoPageProps) {
       </div>
 
       {/* Modal de Filtros */}
-      {(!readOnly && !isGerente) && <BottomSheet open={showFilters} title="Filtros de Inventario" onClose={() => setShowFilters(false)}>
+      {canFilterInventory && (!readOnly || isPromotor) && <BottomSheet open={showFilters} title="Filtros de Inventario" onClose={() => setShowFilters(false)}>
         <div className="space-y-6">
           <fieldset>
             <legend className="mb-3 text-[10px] font-black uppercase tracking-widest text-slate-400">Disponibilidad en Existencia</legend>

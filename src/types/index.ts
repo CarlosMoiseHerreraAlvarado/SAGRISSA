@@ -1,7 +1,7 @@
 // ------------------
 // Base User Types
 // ------------------
-export type Role = 'cliente' | 'vendedor' | 'supervisor' | 'gerente' | 'director';
+export type Role = 'cliente' | 'vendedor' | 'supervisor' | 'gerente' | 'director' | 'promotor';
 
 export type Permission =
   | 'account.read'

@@ -53,6 +53,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'reports.export',
     'collections.read',
   ],
+  // Promotor en tienda: solo catálogo/existencias. Sin pedidos, cobros,
+  // clientes, facturas, cartera, aprobaciones ni metas.
+  promotor: ['catalog.read'],
 };
 
 export const ROLE_OFFLINE_CAPABILITIES: Record<Role, OfflineCapability[]> = {
@@ -61,6 +64,7 @@ export const ROLE_OFFLINE_CAPABILITIES: Record<Role, OfflineCapability[]> = {
   supervisor: [],
   gerente: [],
   director: [],
+  promotor: [],
 };
 
 export function hasPermission(
