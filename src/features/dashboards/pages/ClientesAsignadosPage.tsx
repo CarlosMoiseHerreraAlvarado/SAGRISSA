@@ -347,6 +347,11 @@ export default function ClientesAsignadosPage() {
                       ? 'No hay facturas pagadas registradas'
                       : 'No se encontraron facturas para este cliente'}
                   </p>
+                  {invoiceTab === 'pending' && selectedCliente.totalDebt > 0 && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
+                      El saldo deudor (${selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) proviene del estado general en ERP; no hay facturas FAEL individuales con saldo pendiente en este historial.
+                    </p>
+                  )}
                 </div>
               ) : (
                 filteredInvoices.map((inv) => {
