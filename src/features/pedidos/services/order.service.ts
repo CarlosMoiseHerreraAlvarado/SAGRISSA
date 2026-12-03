@@ -41,13 +41,15 @@ function mapPedidoEncabezado(pedido: BackendPedidoEncabezado): Order {
     id: pedido.numPedido,
     orderNumber: pedido.numPedido,
     customerId: pedido.codCliente,
-    customerName: pedido.codCliente,
+    customerName: pedido.nomCliente?.trim() || pedido.codCliente,
     dateCreated: pedido.fechaPedido,
     deliveryDate: pedido.fechaEntrega ?? '',
     deliveryAddress: pedido.direccionEntrega ?? '',
     observations: pedido.observacion ?? '',
     status: mapEstatus(pedido.estatus),
     items: [],
+    itemCount: pedido.cantidadItems ?? 0,
+    paymentTerm: pedido.tpago?.trim() || 'Contado',
     totalAmount: pedido.totalPedido,
     latitude: pedido.latitud ?? undefined,
     longitude: pedido.longitud ?? undefined,
@@ -58,20 +60,25 @@ function mapPedidoResponse(data: BackendPedidoResponse): Order {
   const order = mapPedidoEncabezado(data.encabezado);
   order.items = (data.detalle ?? []).map(detail => ({
     productId: detail.codProducto,
+    sku: detail.codProducto,
     productName: detail.nomProducto,
     quantity: detail.cantidad,
     unitPrice: detail.precioUnitario,
     totalPrice: detail.precioTotal,
+    warehouse: detail.bodega,
+    presentation: detail.presentacion,
   }));
+  order.itemCount = order.items.length;
   return order;
 }
 
 function toBackendCreatePayload(payload: OrderInput): BackendCreateOrderPayload {
   const codCliente = String(payload.customerId ?? '').trim();
   const detalles = (payload.items ?? []).map(item => ({
-    codProducto: item.productId,
+    codProducto: (item.sku || item.productId).trim(),
     cantidad: item.quantity,
     precioUnitario: item.unitPrice,
+    bodega: item.warehouse || undefined,
   }));
 
   if (!codCliente) throw new Error('Debe seleccionar un cliente antes de crear el pedido.');
@@ -80,7 +87,7 @@ function toBackendCreatePayload(payload: OrderInput): BackendCreateOrderPayload 
   return {
     id: payload.id || undefined,
     codCliente,
-    tpago: 'Contado',
+    tpago: payload.paymentTerm?.trim() || 'Contado',
     fechaEntrega: payload.deliveryDate || undefined,
     observacion: payload.observations ?? '',
     direccionEntrega: payload.deliveryAddress ?? '',

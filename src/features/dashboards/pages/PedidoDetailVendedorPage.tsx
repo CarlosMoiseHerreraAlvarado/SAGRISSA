@@ -72,7 +72,7 @@ export default function PedidoDetailVendedorPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => navigate(`/pedidos/nuevo?replicateId=${order.id}`)}
+            onClick={() => navigate(`/app/pedidos/nuevo?replicateId=${encodeURIComponent(order.id)}`)}
             className="flex items-center gap-1.5 rounded-xl bg-[#00A9F4] text-white px-3.5 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm hover:bg-brand-dark transition-all"
             title="Replicar este pedido en uno nuevo"
           >
@@ -105,7 +105,12 @@ export default function PedidoDetailVendedorPage() {
           <div className="space-y-4 border-t border-slate-100 dark:border-slate-800 pt-6">
             <div className="flex items-center gap-3">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-400"><User size={16} /></div>
-              <span className="text-sm font-bold text-slate-700 dark:text-slate-200">{order.customerName}</span>
+              <div>
+                <span className="text-sm font-bold text-slate-700 dark:text-slate-200 block">{order.customerName}</span>
+                {order.customerId && order.customerName !== order.customerId && (
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase">{order.customerId}</span>
+                )}
+              </div>
             </div>
             {order.deliveryAddress && <p className="text-xs font-medium leading-tight text-slate-500 dark:text-slate-400">{order.deliveryAddress}</p>}
           </div>

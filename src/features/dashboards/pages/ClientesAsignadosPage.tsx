@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, Search, User, MapPin, Phone, ChevronRight, FileText, 
-  X, Calendar, CreditCard, DollarSign, Plus, CheckCircle, AlertCircle, Clock
+  X, Calendar, Plus, CheckCircle, AlertCircle, Clock
 } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { Skeleton } from '../../../core/ui/Skeleton';

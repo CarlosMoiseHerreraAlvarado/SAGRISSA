@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -16,14 +16,18 @@ import {
   Plus,
   Trash2,
   Edit3,
-  FileText
+  FileText,
+  Copy,
+  RotateCcw,
+  X
 } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { customerService } from '../../facturacion/services/customer.service';
 import { catalogService } from '../../catalogo/services/catalog.service';
 import { cobrosService, type PendingInvoice } from '../../cobros/services/cobros.service';
 import { orderService } from '../services/order.service';
-import type { CustomerAccount, Product, OrderItem } from '../../../types';
+import type { CustomerAccount, Product, OrderItem, OrderStatus } from '../../../types';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { getGeoLocation } from '../../../core/utils/geolocation';
 
@@ -82,6 +86,9 @@ export default function NuevoPedidoPage() {
   const navigate = useNavigate();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const canEditPrice =
+    user?.role === 'vendedor' || user?.role === 'supervisor' || user?.role === 'gerente';
   const queryClienteId = searchParams.get('clienteId');
   const replicateId = searchParams.get('replicateId');
   const isEditing = !!id;
@@ -91,13 +98,23 @@ export default function NuevoPedidoPage() {
   const [error, setError] = useState('');
   const [stockWarning, setStockWarning] = useState('');
 
-  // State for Selection
+  // State for Selection & Replication
+  const loadedTargetOrderRef = useRef<string | null>(null);
+  const productSearchInputRef = useRef<HTMLInputElement>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerAccount | null>(null);
   const [customerInvoices, setCustomerInvoices] = useState<PendingInvoice[]>([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
+  const [replicatedOrderNumber, setReplicatedOrderNumber] = useState<string | null>(null);
+  const [replicationAlerts, setReplicationAlerts] = useState<string[]>([]);
+  const [replicatedPaymentTerm, setReplicatedPaymentTerm] = useState<string>('Contado');
+  const [replicatedAddress, setReplicatedAddress] = useState<string>('');
+  const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
+  const [createdOrderStatus, setCreatedOrderStatus] = useState<OrderStatus | null>(null);
 
   // Cart & inline table state
   const [cart, setCart] = useState<CartEntry[]>([]);
+  const [priceOverrides, setPriceOverrides] = useState<Record<string, number>>({});
+  const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
 
   const [deliveryData, setDeliveryData] = useState({
     date: new Date().toISOString().split('T')[0],
@@ -111,18 +128,37 @@ export default function NuevoPedidoPage() {
   const [customers, setCustomers] = useState<CustomerAccount[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [visibleProductLimit, setVisibleProductLimit] = useState(40);
 
-  const customerAddresses = useMemo(
-    () => buildCustomerAddresses(selectedCustomer),
-    [selectedCustomer]
-  );
+  useEffect(() => {
+    setVisibleProductLimit(40);
+  }, [searchTerm]);
 
-  // Load customer recent invoices when customer is selected (non-blocking credit status)
+  const customerAddresses = useMemo(() => {
+    const base = buildCustomerAddresses(selectedCustomer);
+    const trimmed = replicatedAddress.trim();
+    if (trimmed && !base.some(a => a.formatted.toLowerCase() === trimmed.toLowerCase())) {
+      return [
+        {
+          code: 'PREV',
+          dir1: trimmed,
+          dir2: 'DIRECCION DEL PEDIDO ANTERIOR',
+          dir3: selectedCustomer?.city || '',
+          formatted: trimmed
+        },
+        ...base
+      ];
+    }
+    return base;
+  }, [selectedCustomer, replicatedAddress]);
+
+  // Load customer recent invoices only in Cliente step (avoids slow 20s invoice query during 1-click replication)
   useEffect(() => {
     if (!selectedCustomer) {
       setCustomerInvoices([]);
       return;
     }
+    if (step !== 'cliente') return;
     let active = true;
     setLoadingInvoices(true);
     cobrosService.getPendingInvoices(selectedCustomer.customerId)
@@ -135,8 +171,12 @@ export default function NuevoPedidoPage() {
       .finally(() => {
         if (active) setLoadingInvoices(false);
       });
+    return () => { active = false; };
+  }, [selectedCustomer, step]);
 
-    // Preselect default address in combo if none selected yet
+  // Preselect default address in combo if none selected yet
+  useEffect(() => {
+    if (!selectedCustomer) return;
     const addrs = buildCustomerAddresses(selectedCustomer);
     if (addrs.length > 0 && !deliveryData.address) {
       setDeliveryData(prev => ({
@@ -145,99 +185,200 @@ export default function NuevoPedidoPage() {
         address: addrs[0].formatted
       }));
     }
-    return () => { active = false; };
   }, [selectedCustomer, deliveryData.address]);
 
-  // Initial Data Fetch
+  // Carga única al abrir en modo Edición o Replicación (no sobrescribe cambios al avanzar de paso)
   useEffect(() => {
-    let mounted = true;
     const targetOrderId = id || replicateId;
+    if (!targetOrderId) {
+      loadedTargetOrderRef.current = null;
+      return;
+    }
+    if (loadedTargetOrderRef.current === targetOrderId) return;
 
-    if (targetOrderId) {
-      setLoading(true);
-      Promise.all([
-        customerService.getCustomersList(),
-        catalogService.getProducts(),
-        orderService.getOrderById(targetOrderId)
-      ]).then(([customersData, productsData, orderData]) => {
+    let mounted = true;
+    setLoading(true);
+    setError('');
+    setReplicationAlerts([]);
+
+    Promise.all([
+      customerService.getCustomersList(),
+      catalogService.getProducts(),
+      orderService.getOrderById(targetOrderId)
+    ]).then(async ([customersData, productsData, orderData]) => {
+      if (!mounted) return;
+
+      let resolvedCustomers = [...customersData];
+      let cust = resolvedCustomers.find(
+        c => c.customerId.toLowerCase() === orderData.customerId.toLowerCase()
+      );
+      if (!cust && orderData.customerId) {
+        const fetchedCust = await customerService.getCustomerByCode(orderData.customerId);
         if (!mounted) return;
-        setCustomers(customersData);
-        setProducts(productsData);
-
-        const cust = customersData.find(c => c.customerId === orderData.customerId);
-        if (cust) setSelectedCustomer(cust);
-
-        const cartItems: CartEntry[] = orderData.items.map(item => {
-          const prod = productsData.find(p => p.id === item.productId || p.sku === item.productId) || {
-            id: item.productId,
-            sku: item.productId,
-            name: item.productName,
-            price: item.unitPrice,
-            stock: 999,
-            warehouse: 'CENTRAL',
-            presentation: 'UNIDAD',
-            description: '',
-            family: 'General'
-          } as Product;
-          return {
-            product: prod,
-            quantity: item.quantity,
-            customPrice: prod.price
-          };
-        });
-        setCart(cartItems);
-
-        setDeliveryData({
-          date: replicateId ? new Date().toISOString().split('T')[0] : (orderData.deliveryDate ? orderData.deliveryDate.split('T')[0] : new Date().toISOString().split('T')[0]),
-          addressCode: 'PRINCIPAL',
-          address: orderData.deliveryAddress || '',
-          deliveryType: orderData.observations?.includes('Encomienda') ? 'Encomienda' : 'Vehículo Propio',
-          notes: replicateId ? `[Replicado de pedido ${orderData.orderNumber}]` : (orderData.observations || '')
-        });
-
-        setLoading(false);
-      }).catch(e => {
-        if (mounted) {
-          setError(e instanceof Error ? e.message : 'No fue posible cargar el pedido.');
-          setLoading(false);
+        if (fetchedCust) {
+          cust = fetchedCust;
+          resolvedCustomers = [fetchedCust, ...resolvedCustomers];
         }
-      });
-    } else {
-      if (customers.length === 0) {
-        setLoading(true);
-        customerService.getCustomersList().then(data => {
-          if (mounted) {
-            setCustomers(data);
-            if (queryClienteId) {
-              const matched = data.find(c => c.customerId === queryClienteId);
-              if (matched) {
-                setSelectedCustomer(matched);
-                setStep('productos');
-              }
+      }
+
+      // Buscar individualmente cualquier SKU del pedido que no viniera en los primeros 500 productos
+      const missingSkus = Array.from(
+        new Set(
+          orderData.items
+            .map(item => (item.sku || item.productId || '').trim())
+            .filter(sku => sku && !productsData.some(p => p.sku.toLowerCase() === sku.toLowerCase() || p.id.toLowerCase() === sku.toLowerCase()))
+        )
+      );
+
+      let resolvedProducts = [...productsData];
+      if (missingSkus.length > 0) {
+        const extraResults = await Promise.allSettled(
+          missingSkus.map(sku => catalogService.getProductBySku(sku))
+        );
+        if (!mounted) return;
+        extraResults.forEach(res => {
+          if (res.status === 'fulfilled' && res.value) {
+            const p = res.value;
+            if (!resolvedProducts.some(existing => existing.id === p.id)) {
+              resolvedProducts.push(p);
             }
-            setLoading(false);
-          }
-        }).catch(e => {
-          if (mounted) {
-            setError(e instanceof Error ? e.message : 'No fue posible cargar los clientes.');
-            setLoading(false);
-          }
-        });
-      } else if (step === 'productos' && products.length === 0) {
-        setLoading(true);
-        catalogService.getProducts().then(data => {
-          if (mounted) {
-            setProducts(data);
-            setLoading(false);
-          }
-        }).catch(e => {
-          if (mounted) {
-            setError(e instanceof Error ? e.message : 'No fue posible cargar el catálogo.');
-            setLoading(false);
           }
         });
       }
+
+      const alerts: string[] = [];
+      const cartItems: CartEntry[] = [];
+      const loadedOverrides: Record<string, number> = {};
+
+      orderData.items.forEach(item => {
+        const targetSku = (item.sku || item.productId || '').trim().toLowerCase();
+        const targetWh = (item.warehouse || '').trim().toLowerCase();
+
+        const prod =
+          resolvedProducts.find(
+            p =>
+              (p.sku.toLowerCase() === targetSku || p.id.toLowerCase() === targetSku) &&
+              (!targetWh || p.warehouse.toLowerCase() === targetWh)
+          ) ||
+          resolvedProducts.find(
+            p => p.sku.toLowerCase() === targetSku || p.id.toLowerCase() === targetSku
+          );
+
+        if (!prod) {
+          alerts.push(`Omitido (no disponible en catálogo vigente): ${item.sku || item.productId} - ${item.productName}`);
+          return;
+        }
+        if (prod.stock <= 0) {
+          alerts.push(`Omitido (sin existencia en bodega): ${prod.sku} - ${prod.name}`);
+          return;
+        }
+
+        let validQty = item.quantity;
+        if (validQty > prod.stock) {
+          alerts.push(`Cantidad ajustada en ${prod.sku} (${prod.name}): de ${item.quantity} a ${prod.stock} disponibles.`);
+          validQty = prod.stock;
+        }
+
+        const effectivePrice =
+          isEditing && item.unitPrice > 0 ? Math.round(item.unitPrice * 100) / 100 : prod.price;
+
+        if (isEditing && item.unitPrice > 0 && Math.abs(effectivePrice - prod.price) > 0.004) {
+          loadedOverrides[prod.id] = effectivePrice;
+        } else if (!isEditing && Math.abs(prod.price - item.unitPrice) > 0.009) {
+          alerts.push(`Precio base actualizado en ${prod.sku}: $${item.unitPrice.toFixed(2)} → $${prod.price.toFixed(2)}`);
+        }
+
+        if (validQty > 0) {
+          cartItems.push({
+            product: prod,
+            quantity: validQty,
+            customPrice: effectivePrice
+          });
+        }
+      });
+
+      const rawObs = (orderData.observations || '')
+        .replace(/\[Modo de Entrega:[^\]]*\]\s*/gi, '')
+        .replace(/\[Replicado de pedido[^\]]*\]\s*/gi, '')
+        .trim();
+
+      const addrFallback = cust ? buildCustomerAddresses(cust)[0]?.formatted || '' : '';
+      const cleanDeliveryAddr = (orderData.deliveryAddress || '').trim() || addrFallback;
+
+      setCustomers(resolvedCustomers);
+      setProducts(resolvedProducts);
+      if (cust) setSelectedCustomer(cust);
+      setCart(cartItems);
+      setPriceOverrides(loadedOverrides);
+      setPriceInputs({});
+      setReplicationAlerts(alerts);
+      setReplicatedOrderNumber(replicateId ? orderData.orderNumber : null);
+      setReplicatedPaymentTerm(orderData.paymentTerm || cust?.paymentTerm || 'Contado');
+      setReplicatedAddress(cleanDeliveryAddr);
+
+      setDeliveryData({
+        date: replicateId
+          ? new Date().toISOString().split('T')[0]
+          : (orderData.deliveryDate ? orderData.deliveryDate.split('T')[0] : new Date().toISOString().split('T')[0]),
+        addressCode: cleanDeliveryAddr && addrFallback && cleanDeliveryAddr !== addrFallback ? 'PREV' : 'PRINCIPAL',
+        address: cleanDeliveryAddr,
+        deliveryType: orderData.observations?.includes('Encomienda') ? 'Encomienda' : 'Vehículo Propio',
+        notes: replicateId ? `[Replicado de pedido ${orderData.orderNumber}]${rawObs ? ` ${rawObs}` : ''}` : rawObs
+      });
+
+      loadedTargetOrderRef.current = targetOrderId;
+      setStep('productos');
+      setLoading(false);
+    }).catch(e => {
+      if (mounted) {
+        loadedTargetOrderRef.current = null;
+        setError(e instanceof Error ? e.message : 'No fue posible cargar el pedido para replicar.');
+        setLoading(false);
+      }
+    });
+
+    return () => { mounted = false; };
+  }, [id, replicateId, isEditing]);
+
+  // Carga normal cuando NO viene ni edición ni replicación
+  useEffect(() => {
+    if (id || replicateId) return;
+    let mounted = true;
+
+    if (customers.length === 0) {
+      setLoading(true);
+      customerService.getCustomersList().then(data => {
+        if (!mounted) return;
+        setCustomers(data);
+        if (queryClienteId) {
+          const matched = data.find(c => c.customerId.toLowerCase() === queryClienteId.toLowerCase());
+          if (matched) {
+            setSelectedCustomer(matched);
+            setStep('productos');
+          }
+        }
+        setLoading(false);
+      }).catch(e => {
+        if (mounted) {
+          setError(e instanceof Error ? e.message : 'No fue posible cargar los clientes.');
+          setLoading(false);
+        }
+      });
+    } else if (step === 'productos' && products.length === 0) {
+      setLoading(true);
+      catalogService.getProducts().then(data => {
+        if (mounted) {
+          setProducts(data);
+          setLoading(false);
+        }
+      }).catch(e => {
+        if (mounted) {
+          setError(e instanceof Error ? e.message : 'No fue posible cargar el catálogo.');
+          setLoading(false);
+        }
+      });
     }
+
     return () => { mounted = false; };
   }, [id, replicateId, step, customers.length, products.length, queryClienteId]);
 
@@ -251,7 +392,59 @@ export default function NuevoPedidoPage() {
   const getProductUnitPrice = (product: Product): number => {
     const found = cart.find(i => i.product.id === product.id);
     if (found) return found.customPrice;
+    const override = priceOverrides[product.id];
+    if (override !== undefined && Number.isFinite(override) && override > 0) {
+      return override;
+    }
     return product.price;
+  };
+
+  const handleResetPrice = (product: Product) => {
+    setPriceInputs(prev => {
+      const next = { ...prev };
+      delete next[product.id];
+      return next;
+    });
+    setPriceOverrides(prev => {
+      const next = { ...prev };
+      delete next[product.id];
+      return next;
+    });
+    setCart(prev =>
+      prev.map(i => (i.product.id === product.id ? { ...i, customPrice: product.price } : i))
+    );
+  };
+
+  const handlePriceInputChange = (product: Product, rawValue: string) => {
+    setPriceInputs(prev => ({ ...prev, [product.id]: rawValue }));
+    const parsed = Number(rawValue);
+    if (rawValue.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+      const rounded = Math.round(parsed * 100) / 100;
+      setPriceOverrides(prev => ({ ...prev, [product.id]: rounded }));
+      setCart(prev =>
+        prev.map(i => (i.product.id === product.id ? { ...i, customPrice: rounded } : i))
+      );
+    }
+  };
+
+  const handlePriceInputBlur = (product: Product) => {
+    const rawValue = priceInputs[product.id];
+    if (rawValue === undefined) return;
+    const parsed = Number(rawValue);
+    if (rawValue.trim() === '' || !Number.isFinite(parsed) || parsed <= 0) {
+      handleResetPrice(product);
+      return;
+    }
+    const rounded = Math.round(parsed * 100) / 100;
+    setPriceOverrides(prev => ({ ...prev, [product.id]: rounded }));
+    setCart(prev =>
+      prev.map(i => (i.product.id === product.id ? { ...i, customPrice: rounded } : i))
+    );
+    setPriceInputs(prev => {
+      const next = { ...prev };
+      delete next[product.id];
+      return next;
+    });
   };
 
   const handleQuantityChange = (product: Product, nextQtyRaw: number) => {
@@ -282,17 +475,26 @@ export default function NuevoPedidoPage() {
   const cartTotal = cart.reduce((sum, item) => sum + item.customPrice * item.quantity, 0);
   const cartTotalUnits = cart.reduce((sum, item) => sum + item.quantity, 0);
 
+  const handleGoToAddProducts = () => {
+    setStep('productos');
+    setSearchTerm('');
+    setTimeout(() => productSearchInputRef.current?.focus(), 120);
+  };
+
   const handleCreateOrder = async () => {
     if (!selectedCustomer || cart.length === 0) return;
     setLoading(true);
     setError('');
 
     const items: OrderItem[] = cart.map(item => ({
-      productId: item.product.id,
+      productId: item.product.sku,
+      sku: item.product.sku,
       productName: item.product.name,
       quantity: item.quantity,
       unitPrice: item.customPrice,
-      totalPrice: Number((item.customPrice * item.quantity).toFixed(2))
+      totalPrice: Number((item.customPrice * item.quantity).toFixed(2)),
+      warehouse: item.product.warehouse,
+      presentation: item.product.presentation
     }));
 
     const coords = { latitude: undefined as number | undefined, longitude: undefined as number | undefined };
@@ -310,6 +512,7 @@ export default function NuevoPedidoPage() {
       const payload = {
         customerId: selectedCustomer.customerId,
         customerName: selectedCustomer.name,
+        paymentTerm: selectedCustomer.paymentTerm || replicatedPaymentTerm || 'Contado',
         items,
         totalAmount: items.reduce((sum, i) => sum + i.totalPrice, 0),
         deliveryDate: deliveryData.date,
@@ -322,6 +525,8 @@ export default function NuevoPedidoPage() {
       const result = isEditing
         ? await orderService.updateOrder(id!, payload)
         : await orderService.createOrder(payload);
+      setCreatedOrderNumber(result.orderNumber || null);
+      setCreatedOrderStatus(result.status ?? null);
       setQueuedOffline(Boolean(result.queuedOffline));
       setStep('success');
     } catch (e) {
@@ -529,13 +734,51 @@ export default function NuevoPedidoPage() {
   };
 
   const renderProductosStep = () => {
-    const filteredProducts = products.filter(p =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const filteredProducts = products
+      .filter(p =>
+        p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        p.sku.toLowerCase().includes(searchTerm.toLowerCase())
+      )
+      .sort((a, b) => {
+        const aInCart = getProductQty(a.id) > 0 ? 1 : 0;
+        const bInCart = getProductQty(b.id) > 0 ? 1 : 0;
+        return bInCart - aInCart;
+      });
+
+    const visibleProducts = filteredProducts.slice(0, visibleProductLimit);
 
     return (
       <div className="flex flex-col gap-5 animate-in fade-in slide-in-from-right-4 duration-300 pb-36">
+        {/* Banner de Pedido Replicado */}
+        {replicatedOrderNumber && (
+          <div className={`rounded-2xl border p-4 text-xs shadow-sm space-y-1.5 ${
+            replicationAlerts.length > 0
+              ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
+              : 'border-sky-200 dark:border-sky-900 bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-200'
+          }`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-black uppercase tracking-wider flex items-center gap-1.5">
+                <Copy size={14} className="text-[#00A9F4]" />
+                Replicando pedido #{replicatedOrderNumber}
+              </span>
+              <span className="font-bold opacity-80">
+                {cart.length} {cart.length === 1 ? 'producto cargado' : 'productos cargados'}
+              </span>
+            </div>
+            {replicationAlerts.length === 0 ? (
+              <p className="font-medium opacity-90">
+                Todos los productos, existencias y precios base vigentes fueron validados desde el catálogo. Puedes ajustar cantidades o continuar.
+              </p>
+            ) : (
+              <ul className="list-disc pl-4 space-y-0.5 font-semibold">
+                {replicationAlerts.map((alertMsg, idx) => (
+                  <li key={idx}>{alertMsg}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Resumen Crediticio Compacto del Cliente Seleccionado */}
         <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -576,23 +819,34 @@ export default function NuevoPedidoPage() {
 
         {/* Buscador de Productos */}
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 px-1">
             <h3 className="text-[13px] font-black text-slate-800 dark:text-white uppercase tracking-widest">
-              2. Selección de Productos en Tabla
+              2. Selección de Productos
             </h3>
             <span className="text-[11px] font-bold text-slate-400">
-              Ingrese cantidad (valida existencia) y precio preferencial
+              Valida existencia disponible en catálogo
             </span>
           </div>
           <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15 transition-all">
             <Search size={18} className="text-slate-400 mr-2 shrink-0" />
             <input
+              ref={productSearchInputRef}
               type="text"
-              placeholder="Buscar producto por código SKU o descripción..."
+              placeholder="Buscar por SKU o descripción..."
               className="w-full text-sm font-bold bg-transparent text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400 dark:placeholder:text-slate-500"
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                aria-label="Limpiar búsqueda"
+                className="ml-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -605,16 +859,199 @@ export default function NuevoPedidoPage() {
           </div>
         )}
 
-        {/* Tabla de Productos con Cantidad y Precio Editable */}
-        <div className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+        {/* Tarjetas de Productos para Móvil */}
+        <div className="sm:hidden flex flex-col gap-3">
+          {loading ? (
+            Array(4).fill(0).map((_, i) => <Skeleton key={i} className="h-40 w-full rounded-3xl" />)
+          ) : filteredProducts.length === 0 ? (
+            <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-10 text-center text-sm font-semibold text-slate-400 shadow-sm">
+              No se encontraron productos para "{searchTerm}".
+            </div>
+          ) : (
+            visibleProducts.map(p => {
+              const qty = getProductQty(p.id);
+              const unitPrice = getProductUnitPrice(p);
+              const subtotal = qty * unitPrice;
+              const outOfStock = p.stock <= 0;
+              const isPriceModified = Math.abs(unitPrice - p.price) > 0.004;
+              const diffPct = p.price > 0 ? ((unitPrice - p.price) / p.price) * 100 : 0;
+
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-3xl border p-4 shadow-sm transition-colors ${
+                    qty > 0
+                      ? 'border-[#00A9F4]/50 bg-blue-50/40 dark:bg-sky-950/25'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span className="font-black text-xs text-[#00A9F4] uppercase">{p.sku}</span>
+                      <span className="text-slate-300 dark:text-slate-600">·</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">
+                        {p.warehouse || 'CENTRAL'}
+                      </span>
+                    </div>
+                    <span
+                      className={`shrink-0 inline-flex items-center rounded-lg px-2.5 py-1 text-[11px] font-black ${
+                        outOfStock
+                          ? 'bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400'
+                          : p.stock < 20
+                          ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      }`}
+                    >
+                      {outOfStock ? 'Agotado (0)' : `${p.stock} disp.`}
+                    </span>
+                  </div>
+
+                  <div className="mt-1.5 font-bold text-sm text-slate-800 dark:text-slate-100 leading-snug">
+                    {p.name}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-semibold text-slate-400">
+                    {p.presentation || 'UNIDAD'} · Precio Base: ${p.price.toFixed(2)}
+                  </div>
+
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-end justify-between gap-3">
+                    <div className="flex flex-col gap-1">
+                      {canEditPrice ? (
+                        <>
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                            Precio Venta ($)
+                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 focus-within:border-[#00A9F4]">
+                              <span className="text-[11px] font-bold text-slate-400 mr-1">$</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                disabled={outOfStock}
+                                aria-label={`Precio de venta para ${p.name}`}
+                                value={priceInputs[p.id] ?? unitPrice.toFixed(2)}
+                                onChange={e => handlePriceInputChange(p, e.target.value)}
+                                onBlur={() => handlePriceInputBlur(p)}
+                                className="w-20 bg-transparent text-right text-xs font-black text-slate-800 dark:text-slate-100 outline-none disabled:opacity-50"
+                              />
+                            </div>
+                            {isPriceModified && (
+                              <div className="inline-flex items-center gap-1">
+                                <span
+                                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                                    diffPct < 0
+                                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                      : 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                                  }`}
+                                >
+                                  {diffPct > 0 ? '+' : ''}
+                                  {diffPct.toFixed(1)}%
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetPrice(p)}
+                                  aria-label={`Restaurar precio base de ${p.name}`}
+                                  title="Restaurar precio base"
+                                  className="p-1 text-slate-400 hover:text-[#00A9F4] transition-colors"
+                                >
+                                  <RotateCcw size={13} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                            Precio ($)
+                          </span>
+                          <span className="text-sm font-black text-slate-800 dark:text-slate-100">
+                            ${p.price.toFixed(2)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Cantidad
+                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Disminuir cantidad de ${p.name}`}
+                          disabled={qty <= 0}
+                          onClick={() => handleQuantityChange(p, qty - 1)}
+                          className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center disabled:opacity-40 hover:border-[#00A9F4]"
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <input
+                          type="number"
+                          min="0"
+                          max={p.stock}
+                          disabled={outOfStock}
+                          aria-label={`Cantidad para ${p.name}`}
+                          value={qty}
+                          onChange={e => {
+                            const val = parseInt(e.target.value, 10);
+                            handleQuantityChange(p, Number.isNaN(val) ? 0 : val);
+                          }}
+                          className="w-14 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 text-center text-xs font-black text-slate-800 dark:text-slate-100 focus:border-[#00A9F4] outline-none disabled:opacity-50"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Aumentar cantidad de ${p.name}`}
+                          disabled={outOfStock || qty >= p.stock}
+                          onClick={() => handleQuantityChange(p, qty + 1)}
+                          className="w-9 h-9 rounded-lg bg-[#00A9F4] text-white flex items-center justify-center shadow-sm disabled:opacity-40 active:scale-95 transition-all"
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {qty > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Subtotal:
+                        </span>
+                        <span className="text-sm font-black text-[#00A9F4]">
+                          ${subtotal.toFixed(2)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Quitar ${p.name}`}
+                        onClick={() => handleQuantityChange(p, 0)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
+                      >
+                        <Trash2 size={14} />
+                        Quitar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Tabla de Productos con Cantidad y Precio Editable (Escritorio) */}
+        <div className="hidden sm:block overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <table className={`w-full ${canEditPrice ? 'min-w-[840px]' : 'min-w-[720px]'} border-collapse text-left text-sm`}>
               <thead className="bg-slate-50 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <tr>
                   <th scope="col" className="px-4 py-3">Código / Bodega</th>
                   <th scope="col" className="px-4 py-3">Producto</th>
                   <th scope="col" className="px-4 py-3 text-center">Existencia</th>
-                  <th scope="col" className="px-4 py-3 text-right">Precio Unit. ($)</th>
+                  <th scope="col" className="px-4 py-3 text-right">Precio Base ($)</th>
+                  {canEditPrice && (
+                    <th scope="col" className="px-4 py-3 text-right">Precio Venta ($)</th>
+                  )}
                   <th scope="col" className="px-4 py-3 text-center">Cantidad</th>
                   <th scope="col" className="px-4 py-3 text-right">Subtotal</th>
                 </tr>
@@ -623,23 +1060,25 @@ export default function NuevoPedidoPage() {
                 {loading ? (
                   Array(5).fill(0).map((_, i) => (
                     <tr key={i}>
-                      <td colSpan={6} className="px-4 py-3">
+                      <td colSpan={canEditPrice ? 7 : 6} className="px-4 py-3">
                         <Skeleton className="h-10 w-full rounded-xl" />
                       </td>
                     </tr>
                   ))
                 ) : filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-sm font-semibold text-slate-400">
+                    <td colSpan={canEditPrice ? 7 : 6} className="px-4 py-10 text-center text-sm font-semibold text-slate-400">
                       No se encontraron productos para "{searchTerm}".
                     </td>
                   </tr>
                 ) : (
-                  filteredProducts.map(p => {
+                  visibleProducts.map(p => {
                     const qty = getProductQty(p.id);
                     const unitPrice = getProductUnitPrice(p);
                     const subtotal = qty * unitPrice;
                     const outOfStock = p.stock <= 0;
+                    const isPriceModified = Math.abs(unitPrice - p.price) > 0.004;
+                    const diffPct = p.price > 0 ? ((unitPrice - p.price) / p.price) * 100 : 0;
 
                     return (
                       <tr
@@ -659,7 +1098,7 @@ export default function NuevoPedidoPage() {
                             {p.name}
                           </div>
                           <div className="text-[10px] font-semibold text-slate-400">
-                            Precio Base: ${p.price.toFixed(2)} · {p.presentation || 'UNIDAD'}
+                            {p.presentation || 'UNIDAD'}
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-center">
@@ -677,14 +1116,57 @@ export default function NuevoPedidoPage() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex flex-col items-end">
-                            <span className="font-black text-xs text-slate-800 dark:text-white">
-                              ${unitPrice.toFixed(2)}
+                            <span className="font-black text-xs text-slate-700 dark:text-slate-200">
+                              ${p.price.toFixed(2)}
                             </span>
                             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                              Precio Base
+                              Base
                             </span>
                           </div>
                         </td>
+                        {canEditPrice && (
+                          <td className="whitespace-nowrap px-4 py-3 text-right">
+                            <div className="flex flex-col items-end gap-1">
+                              <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 focus-within:border-[#00A9F4]">
+                                <span className="text-[11px] font-bold text-slate-400 mr-1">$</span>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  disabled={outOfStock}
+                                  aria-label={`Precio de venta para ${p.name}`}
+                                  value={priceInputs[p.id] ?? unitPrice.toFixed(2)}
+                                  onChange={e => handlePriceInputChange(p, e.target.value)}
+                                  onBlur={() => handlePriceInputBlur(p)}
+                                  className="w-20 bg-transparent text-right text-xs font-black text-slate-800 dark:text-slate-100 outline-none disabled:opacity-50"
+                                />
+                              </div>
+                              {isPriceModified && (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                                      diffPct < 0
+                                        ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                        : 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                                    }`}
+                                  >
+                                    {diffPct > 0 ? '+' : ''}
+                                    {diffPct.toFixed(1)}%
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleResetPrice(p)}
+                                    aria-label={`Restaurar precio base de ${p.name}`}
+                                    title="Restaurar precio base"
+                                    className="p-0.5 text-slate-400 hover:text-[#00A9F4] transition-colors"
+                                  >
+                                    <RotateCcw size={12} />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        )}
                         <td className="whitespace-nowrap px-4 py-3 text-center">
                           <div className="inline-flex items-center gap-1.5">
                             <button
@@ -746,6 +1228,16 @@ export default function NuevoPedidoPage() {
           </div>
         </div>
 
+        {!loading && filteredProducts.length > visibleProducts.length && (
+          <button
+            type="button"
+            onClick={() => setVisibleProductLimit(prev => prev + 50)}
+            className="w-full py-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-black uppercase tracking-wider text-[#00A9F4] hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-sm"
+          >
+            Mostrar más productos ({filteredProducts.length - visibleProducts.length} restantes)
+          </button>
+        )}
+
         {/* Floating Cart Panel */}
         {cart.length > 0 && (
           <div className="fixed bottom-[calc(88px+env(safe-area-inset-bottom))] left-1/2 z-50 w-[94%] max-w-[460px] -translate-x-1/2 rounded-3xl bg-slate-900 border border-slate-800 p-4 text-white shadow-2xl animate-in slide-in-from-bottom-8 lg:bottom-6 lg:left-auto lg:right-8 lg:translate-x-0 lg:max-w-[400px]">
@@ -777,7 +1269,7 @@ export default function NuevoPedidoPage() {
   };
 
   const renderEntregaStep = () => (
-    <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-right-4 duration-300">
+    <div className="flex flex-col gap-6 pb-32 animate-in fade-in slide-in-from-right-4 duration-300">
       <div className="bg-[#00A9F4] rounded-[32px] p-6 text-white shadow-lg relative overflow-hidden">
         <p className="text-[10px] font-bold uppercase tracking-widest text-white/70 mb-1">
           Total del Pedido ({cart.length} líneas · {cartTotalUnits} unidades)
@@ -909,26 +1401,75 @@ export default function NuevoPedidoPage() {
       month: 'long',
       day: 'numeric'
     });
+    const isGuatemala = selectedCustomer?.customerId?.toUpperCase().startsWith('GT') ?? false;
+    const taxRate = isGuatemala ? 0.12 : 0.13;
+    const taxPctLabel = isGuatemala ? '12%' : '13%';
+    const totalConIva = Number(cartTotal.toFixed(2));
+    const subtotalSinIva = Number((totalConIva / (1 + taxRate)).toFixed(2));
+    const ivaAmount = Number((totalConIva - subtotalSinIva).toFixed(2));
+
+    const belowBaseCount = cart.filter(
+      item => item.customPrice < Number(item.product.price.toFixed(2)) - 0.004
+    ).length;
+    const aboveBaseCount = cart.filter(
+      item => item.customPrice > Number(item.product.price.toFixed(2)) + 0.004
+    ).length;
 
     return (
-      <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-right-4 duration-300 pb-20">
+      <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-right-4 duration-300 pb-32">
         {/* Banner de Resumen */}
         <div className="rounded-[32px] bg-slate-900 border border-slate-800 p-6 text-white shadow-xl relative overflow-hidden">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
             <span className="text-[10px] font-black uppercase tracking-widest text-[#00A9F4]">
               4. Resumen y Confirmación Final
             </span>
             <span className="text-[11px] font-bold text-slate-400">
-              {cart.length} líneas · {cartTotalUnits} unidades
+              {cart.length} {cart.length === 1 ? 'línea' : 'líneas'} · {cartTotalUnits}{' '}
+              {cartTotalUnits === 1 ? 'unidad' : 'unidades'}
             </span>
           </div>
-          <p className="text-3xl sm:text-4xl font-black tracking-tight text-white mb-2">
-            ${cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">
+            Total del Pedido (IVA incluido)
           </p>
+          <p className="text-3xl sm:text-4xl font-black tracking-tight text-white mb-3">
+            ${totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <span className="inline-flex items-center rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200">
+              Sin IVA: ${subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+            <span className="inline-flex items-center rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-[#00A9F4]">
+              IVA ({taxPctLabel}): ${ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
           <p className="text-xs text-slate-300 font-medium">
             Revise los datos de entrega y productos antes de enviar el pedido al sistema central.
           </p>
         </div>
+
+        {belowBaseCount > 0 ? (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs font-bold text-amber-800 dark:text-amber-300"
+          >
+            <AlertCircle size={16} className="shrink-0" />
+            <span>
+              Este pedido incluye {belowBaseCount}{' '}
+              {belowBaseCount === 1 ? 'producto' : 'productos'} por debajo del precio base y requerirá autorización del Gerente.
+            </span>
+          </div>
+        ) : aboveBaseCount > 0 ? (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-2xl border border-sky-200 dark:border-sky-900 bg-sky-50 dark:bg-sky-950/40 px-4 py-3 text-xs font-bold text-sky-800 dark:text-sky-300"
+          >
+            <AlertCircle size={16} className="shrink-0" />
+            <span>
+              Este pedido incluye {aboveBaseCount}{' '}
+              {aboveBaseCount === 1 ? 'producto con precio ajustado' : 'productos con precio ajustado'} sobre el precio base (aprobación automática, no requiere autorización gerencial).
+            </span>
+          </div>
+        ) : null}
 
         {/* Datos del Cliente y Entrega */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -943,11 +1484,13 @@ export default function NuevoPedidoPage() {
               <h4 className="text-sm font-black text-slate-800 dark:text-white mt-1">
                 {selectedCustomer?.name}
               </h4>
-              {selectedCustomer?.dui && (
-                <p className="text-xs font-semibold text-slate-400 mt-0.5">
-                  DUI / NIT: {selectedCustomer.dui}
-                </p>
-              )}
+              {selectedCustomer?.dui &&
+                selectedCustomer.dui.trim().toLowerCase() !==
+                  selectedCustomer.customerId.trim().toLowerCase() && (
+                  <p className="text-xs font-semibold text-slate-400 mt-0.5">
+                    DUI / NIT: {selectedCustomer.dui}
+                  </p>
+                )}
             </div>
           </div>
 
@@ -968,19 +1511,85 @@ export default function NuevoPedidoPage() {
 
         {/* Tabla de Productos a Confirmar */}
         <div className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-          <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 space-y-3">
             <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
               <FileText size={16} className="text-[#00A9F4]" /> Detalle de Productos ({cart.length})
             </h4>
-            <button
-              type="button"
-              onClick={() => setStep('productos')}
-              className="text-xs font-black text-[#00A9F4] hover:underline flex items-center gap-1"
-            >
-              <Edit3 size={14} /> Modificar Productos
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={handleGoToAddProducts}
+                className="min-h-11 rounded-2xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-3 py-2.5 text-xs font-black uppercase tracking-wider text-[#00A9F4] hover:bg-[#00A9F4]/20 active:scale-95 transition-all flex items-center justify-center gap-1.5"
+              >
+                <Plus size={15} /> Agregar
+              </button>
+              <button
+                type="button"
+                onClick={() => setStep('productos')}
+                className="min-h-11 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 hover:border-[#00A9F4] active:scale-95 transition-all flex items-center justify-center gap-1.5"
+              >
+                <Edit3 size={14} /> Editar
+              </button>
+            </div>
           </div>
-          <div className="overflow-x-auto">
+
+          {/* Lista compacta móvil (sin corte horizontal) */}
+          <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {cart.map((item) => {
+              const isPriceModified = Math.abs(item.customPrice - item.product.price) > 0.004;
+              const diffPct =
+                item.product.price > 0
+                  ? ((item.customPrice - item.product.price) / item.product.price) * 100
+                  : 0;
+              const lineSubtotal = item.customPrice * item.quantity;
+
+              return (
+                <div key={item.product.id} className="p-4 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[11px] font-black uppercase text-[#00A9F4]">
+                        {item.product.sku}
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-400">
+                        · {item.quantity} {item.quantity === 1 ? 'unid.' : 'unids.'}
+                      </span>
+                    </div>
+                    <span className="text-sm font-black text-slate-900 dark:text-white shrink-0">
+                      ${lineSubtotal.toFixed(2)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-snug">
+                    {item.product.name}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                    <span className="font-semibold text-slate-400">
+                      Base: ${item.product.price.toFixed(2)}
+                    </span>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="font-bold text-slate-600 dark:text-slate-300">
+                        Aplicado: ${item.customPrice.toFixed(2)}
+                      </span>
+                      {isPriceModified && (
+                        <span
+                          className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                            diffPct < 0
+                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          {diffPct > 0 ? '+' : ''}
+                          {diffPct.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Tabla completa en tablet/escritorio */}
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full min-w-[600px] border-collapse text-left text-xs">
               <thead className="bg-slate-100/70 dark:bg-slate-800/50 text-[10px] font-black uppercase tracking-wider text-slate-400">
                 <tr>
@@ -988,23 +1597,73 @@ export default function NuevoPedidoPage() {
                   <th scope="col" className="px-4 py-2.5">Descripción</th>
                   <th scope="col" className="px-4 py-2.5 text-center">Cantidad</th>
                   <th scope="col" className="px-4 py-2.5 text-right">Precio Base ($)</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Precio Aplicado ($)</th>
                   <th scope="col" className="px-4 py-2.5 text-right">Subtotal ($)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {cart.map((item) => (
-                  <tr key={item.product.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                    <td className="px-4 py-2.5 font-black text-[#00A9F4]">{item.product.sku}</td>
-                    <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-white">{item.product.name}</td>
-                    <td className="px-4 py-2.5 text-center font-black text-slate-800 dark:text-white">{item.quantity}</td>
-                    <td className="px-4 py-2.5 text-right font-semibold text-slate-500">${item.customPrice.toFixed(2)}</td>
-                    <td className="px-4 py-2.5 text-right font-black text-slate-800 dark:text-white">
-                      ${(item.customPrice * item.quantity).toFixed(2)}
-                    </td>
-                  </tr>
-                ))}
+                {cart.map((item) => {
+                  const isPriceModified = Math.abs(item.customPrice - item.product.price) > 0.004;
+                  const diffPct =
+                    item.product.price > 0
+                      ? ((item.customPrice - item.product.price) / item.product.price) * 100
+                      : 0;
+
+                  return (
+                    <tr key={item.product.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-2.5 font-black text-[#00A9F4]">{item.product.sku}</td>
+                      <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-white">{item.product.name}</td>
+                      <td className="px-4 py-2.5 text-center font-black text-slate-800 dark:text-white">{item.quantity}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-500">
+                        ${item.product.price.toFixed(2)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="font-black text-slate-800 dark:text-white">
+                            ${item.customPrice.toFixed(2)}
+                          </span>
+                          {isPriceModified && (
+                            <span
+                              className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                                diffPct < 0
+                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                              }`}
+                            >
+                              {diffPct > 0 ? '+' : ''}
+                              {diffPct.toFixed(1)}%
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-black text-slate-800 dark:text-white">
+                        ${(item.customPrice * item.quantity).toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+
+          {/* Desglose Fiscal Tipo Factura */}
+          <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-4 py-4 sm:px-6">
+            <div className="w-full sm:ml-auto sm:max-w-xs space-y-1.5 text-xs">
+              <div className="flex items-center justify-between font-semibold text-slate-500 dark:text-slate-400">
+                <span>Subtotal (Sin IVA)</span>
+                <span>${subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+              <div className="flex items-center justify-between font-semibold text-slate-500 dark:text-slate-400">
+                <span>IVA ({taxPctLabel})</span>
+                <span>${ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-700 pt-2 text-sm font-black text-slate-900 dark:text-white">
+                <span>Total del Pedido (Con IVA)</span>
+                <span className="text-[#00A9F4]">
+                  ${totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1012,10 +1671,10 @@ export default function NuevoPedidoPage() {
         <div className="flex flex-col sm:flex-row gap-3 pt-2">
           <button
             type="button"
-            onClick={() => setStep('productos')}
+            onClick={() => setStep('entrega')}
             className="flex-1 py-4 rounded-2xl font-black text-xs uppercase tracking-widest border-2 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
           >
-            <ArrowLeft size={16} /> Regresar a Modificar
+            <ArrowLeft size={16} /> Editar Entrega
           </button>
           <button
             type="button"
@@ -1025,7 +1684,7 @@ export default function NuevoPedidoPage() {
           >
             {loading ? 'Confirmando...' : (
               <>
-                <CheckCircle2 size={16} /> Confirmar y Enviar Pedido
+                <CheckCircle2 size={16} /> {belowBaseCount > 0 ? 'Enviar a Autorización' : 'Confirmar y Enviar Pedido'}
               </>
             )}
           </button>
@@ -1034,33 +1693,69 @@ export default function NuevoPedidoPage() {
     );
   };
 
-  const renderSuccess = () => (
-    <div className="flex-1 flex flex-col items-center justify-center text-center p-8 animate-in zoom-in-95 duration-500">
-      <div className="w-24 h-24 bg-emerald-50 dark:bg-emerald-950/60 rounded-[40px] flex items-center justify-center text-emerald-500 mb-8 border border-emerald-100 dark:border-emerald-900 shadow-inner">
-        <CheckCircle2 size={48} strokeWidth={2.5} />
-      </div>
-      {queuedOffline && (
-        <div role="status" className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-          Guardado localmente. Se sincronizará automáticamente al recuperar la conexión.
+  const renderSuccess = () => {
+    const isPendingApproval = createdOrderStatus === 'pending_approval';
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center text-center p-8 animate-in zoom-in-95 duration-500">
+        <div
+          className={`w-24 h-24 rounded-[40px] flex items-center justify-center mb-8 border shadow-inner ${
+            isPendingApproval
+              ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-500 border-amber-100 dark:border-amber-900'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-500 border-emerald-100 dark:border-emerald-900'
+          }`}
+        >
+          <CheckCircle2 size={48} strokeWidth={2.5} />
         </div>
-      )}
-      <h2 className="text-2xl font-black text-slate-800 dark:text-white mb-2">
-        {isEditing ? '¡Pedido Actualizado!' : '¡Pedido Realizado!'}
-      </h2>
-      <p className="text-sm font-medium text-slate-400 mb-10 leading-relaxed px-4">
-        {isEditing
-          ? 'Los cambios en el pedido se han guardado exitosamente.'
-          : 'El pedido ha sido enviado exitosamente al sistema central para su validación y procesamiento.'}
-      </p>
-      <button
-        type="button"
-        onClick={() => navigate('/app/vendedor/home')}
-        className="w-full max-w-[200px] bg-slate-800 dark:bg-[#00A9F4] text-white py-4 rounded-2xl font-black text-[13px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
-      >
-        Volver al Inicio
-      </button>
-    </div>
-  );
+        {queuedOffline && (
+          <div role="status" className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
+            Guardado localmente. Se sincronizará automáticamente al recuperar la conexión.
+          </div>
+        )}
+        <h2 className="text-2xl font-black text-slate-800 dark:text-white mb-2">
+          {isEditing
+            ? '¡Pedido Actualizado!'
+            : isPendingApproval
+            ? '¡Pedido Enviado a Autorización!'
+            : '¡Pedido Confirmado!'}
+        </h2>
+        {isPendingApproval && (
+          <span className="mb-2 inline-flex items-center rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 px-3 py-1 text-xs font-black text-amber-700 dark:text-amber-300">
+            Pendiente de autorización gerencial
+          </span>
+        )}
+        {createdOrderNumber && createdOrderNumber !== 'PENDIENTE' && (
+          <span className="mb-3 inline-flex items-center rounded-xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-4 py-1.5 text-sm font-black text-[#00A9F4]">
+            Pedido Nº {createdOrderNumber}
+          </span>
+        )}
+        <p className="text-sm font-medium text-slate-400 mb-10 leading-relaxed px-4">
+          {isEditing
+            ? 'Los cambios en el pedido se han guardado exitosamente.'
+            : isPendingApproval
+            ? 'El pedido incluye productos por debajo del precio base y quedó pendiente de revisión por el Gerente.'
+            : 'El pedido ha sido registrado y confirmado exitosamente.'}
+        </p>
+        <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md justify-center">
+          {createdOrderNumber && createdOrderNumber !== 'PENDIENTE' && (
+            <button
+              type="button"
+              onClick={() => navigate(`/app/pedidos/${encodeURIComponent(createdOrderNumber)}`)}
+              className="flex-1 bg-[#00A9F4] hover:bg-brand-dark text-white py-4 px-5 rounded-2xl font-black text-[13px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+            >
+              Ver Pedido
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate('/app/pedidos')}
+            className="flex-1 bg-slate-800 dark:bg-slate-700 text-white py-4 px-5 rounded-2xl font-black text-[13px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+          >
+            Gestión de Pedidos
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="w-full min-h-full flex justify-center bg-white dark:bg-slate-950 md:bg-transparent">
@@ -1069,7 +1764,7 @@ export default function NuevoPedidoPage() {
           <path d="M 0 0 Q 10 60 70 40 Q 90 30 100 40" stroke="#00A9F4" strokeWidth="2.5" strokeDasharray="6 6" fill="none" />
         </svg>
 
-        <div className="px-6 md:px-0 pt-16 md:pt-0 pb-6 md:pb-8 flex items-center justify-between z-10 sticky top-0 md:relative bg-white/90 dark:bg-slate-950/90 md:bg-transparent backdrop-blur-md md:backdrop-blur-none border-b border-slate-100 dark:border-slate-800 md:border-none">
+        <div className="px-4 md:px-0 pt-4 pb-3 md:pt-0 md:pb-6 flex items-center justify-between z-20 sticky top-0 md:relative bg-white/95 dark:bg-slate-950/95 md:bg-transparent backdrop-blur-md md:backdrop-blur-none border-b border-slate-100 dark:border-slate-800 md:border-none">
           <div className="flex items-center gap-3">
             {step !== 'success' && (
               <button
@@ -1092,7 +1787,7 @@ export default function NuevoPedidoPage() {
           </div>
         </div>
 
-        <main className="flex-1 p-4 sm:p-6 scrollbar-hide z-10">
+        <main className="flex-1 px-4 py-4 sm:p-6 scrollbar-hide">
           {error && (
             <div className="mb-6 flex items-start justify-between gap-4 rounded-2xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/60 p-4 text-sm font-semibold text-red-700 dark:text-red-300" role="alert">
               <span>{error}</span>

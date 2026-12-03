@@ -79,10 +79,13 @@ export type OrderStatus = 'draft' | 'pending_approval' | 'approved' | 'rejected'
 
 export interface OrderItem {
   productId: string;
+  sku?: string;
   productName: string;
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  warehouse?: string;
+  presentation?: string;
 }
 
 export interface Order {
@@ -96,6 +99,8 @@ export interface Order {
   observations: string;
   status: OrderStatus;
   items: OrderItem[];
+  itemCount?: number;
+  paymentTerm?: string;
   totalAmount: number;
   latitude?: number;
   longitude?: number;
@@ -182,6 +187,7 @@ export interface BackendCliente {
 export interface BackendPedidoEncabezado {
   numPedido: string;
   codCliente: string;
+  nomCliente?: string | null;
   codVendedor: string;
   tpago: string;
   fechaPedido: string;
@@ -204,6 +210,7 @@ export interface BackendPedidoEncabezado {
   estatus: string;
   numFactura: string;
   errCorreo: string;
+  cantidadItems?: number;
 }
 
 export interface BackendPedidoDetalle {
@@ -226,6 +233,7 @@ export interface BackendPedidoResponse {
 }
 
 export interface BackendProducto {
+  id?: string;
   codigo: string;
   nombre: string;
   descripcion?: string | null;

@@ -49,5 +49,17 @@ export const customerService = {
       if (!navigator.onLine) return syncService.getCustomersLocally(ownerId);
       throw caught;
     }
+  },
+  getCustomerByCode: async (code: string): Promise<CustomerAccount | undefined> => {
+    const trimmed = code.trim();
+    if (!trimmed) return undefined;
+    try {
+      const response = await fetchApi<BackendCliente>(`${API_ENDPOINTS.clientes}/${encodeURIComponent(trimmed)}`);
+      return response ? mapCliente(response) : undefined;
+    } catch {
+      const ownerId = syncService.getCurrentOwnerId();
+      const local = await syncService.getCustomersLocally(ownerId);
+      return local.find(c => c.customerId.toLowerCase() === trimmed.toLowerCase());
+    }
   }
 };
