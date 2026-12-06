@@ -55,6 +55,43 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+function captureCurrentGps(timeoutMs = 3000): Promise<{ latitude?: string; longitude?: string }> {
+  return new Promise(resolve => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve({});
+      return;
+    }
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve({});
+      }
+    }, timeoutMs);
+
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        const lat = pos.coords?.latitude;
+        const lon = pos.coords?.longitude;
+        resolve({
+          latitude: typeof lat === 'number' && Number.isFinite(lat) ? lat.toFixed(6) : undefined,
+          longitude: typeof lon === 'number' && Number.isFinite(lon) ? lon.toFixed(6) : undefined
+        });
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve({});
+      },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60000 }
+    );
+  });
+}
+
 export default function RegistroCobrosPage() {
   const navigate = useNavigate();
   const sellerSignatureRef = useRef<SignatureCanvas>(null);
@@ -91,14 +128,11 @@ export default function RegistroCobrosPage() {
   const [alternateEmail, setAlternateEmail] = useState('');
   const [observations, setObservations] = useState('');
   const [clientNotPresent, setClientNotPresent] = useState(false);
+  const [receiptDraftId, setReceiptDraftId] = useState<string>(() => crypto.randomUUID());
+  const [assignedCorrelative, setAssignedCorrelative] = useState<string>('');
+  const [assignedMontoLetras, setAssignedMontoLetras] = useState<string>('');
 
-  // Correlativo automático generado desde la base según país del cliente
-  const autoCorrelative = useMemo(() => {
-    const isGT = selectedCustomer?.customerId?.toUpperCase().startsWith('GT');
-    const prefix = isGT ? 'CI-GT-' : 'CI-SV-';
-    const seq = isGT ? '110601' : '177401';
-    return `${prefix}${seq}`;
-  }, [selectedCustomer]);
+  const displayCorrelative = assignedCorrelative || 'Asignación automática';
 
   useEffect(() => {
     customerService
@@ -112,6 +146,9 @@ export default function RegistroCobrosPage() {
     setError('');
     try {
       setSelectedCustomer(customer);
+      setReceiptDraftId(crypto.randomUUID());
+      setAssignedCorrelative('');
+      setAssignedMontoLetras('');
       const pending = await cobrosService.getPendingInvoices(customer.customerId);
       setInvoices(pending);
 
@@ -196,7 +233,7 @@ export default function RegistroCobrosPage() {
       method: draftPayment.method,
       bank: draftPayment.method === 'efectivo' ? 'Caja / Efectivo' : draftPayment.bank,
       cardBrand: draftPayment.method === 'tarjeta' ? draftPayment.cardBrand : '',
-      reference: draftPayment.reference || (draftPayment.method === 'efectivo' ? 'EFECTIVO' : autoCorrelative),
+      reference: draftPayment.reference.trim() || (draftPayment.method === 'efectivo' ? 'EFECTIVO' : ''),
       amount: Number(draftPayment.amount.toFixed(2))
     };
     const nextLines = [...paymentLines, newLine];
@@ -234,47 +271,77 @@ export default function RegistroCobrosPage() {
               method: draftPayment.method,
               bank: draftPayment.method === 'efectivo' ? 'Caja / Efectivo' : draftPayment.bank,
               cardBrand: draftPayment.method === 'tarjeta' ? draftPayment.cardBrand : '',
-              reference: draftPayment.reference || autoCorrelative,
+              reference: draftPayment.reference.trim() || (draftPayment.method === 'efectivo' ? 'EFECTIVO' : ''),
               amount: Number(totalToCollect.toFixed(2))
             }
           ];
+
+    const sumPayments = Number(effectivePayments.reduce((acc, p) => acc + p.amount, 0).toFixed(2));
+    const targetTotal = Number(totalToCollect.toFixed(2));
+    if (Math.abs(sumPayments - targetTotal) > 0.02) {
+      setError(`La suma de los medios de pago ($${sumPayments.toFixed(2)}) debe coincidir con el total a abonar ($${targetTotal.toFixed(2)}).`);
+      return;
+    }
+
+    const sellerSig =
+      sellerSignatureRef.current && !sellerSignatureRef.current.isEmpty()
+        ? sellerSignatureRef.current.toDataURL()
+        : undefined;
+    if (!sellerSig) {
+      setError('La firma del vendedor responsable es obligatoria para emitir el recibo.');
+      return;
+    }
 
     setLoading(true);
     setError('');
 
     try {
-      const receiptBase64 = receiptFile ? await fileToDataUrl(receiptFile) : undefined;
+      const [receiptBase64, gps] = await Promise.all([
+        receiptFile ? fileToDataUrl(receiptFile) : Promise.resolve(undefined),
+        captureCurrentGps()
+      ]);
+
       const clientSig =
         !clientNotPresent && clientSignatureRef.current && !clientSignatureRef.current.isEmpty()
           ? clientSignatureRef.current.toDataURL()
-          : undefined;
-      const sellerSig =
-        sellerSignatureRef.current && !sellerSignatureRef.current.isEmpty()
-          ? sellerSignatureRef.current.toDataURL()
           : undefined;
 
       const primaryMethod =
         effectivePayments[0].method === 'tarjeta' ? 'transferencia' : effectivePayments[0].method;
 
-      const combinedReference = `${autoCorrelative} | ${effectivePayments
-        .map(p => `${p.method.toUpperCase()}:${p.reference || 'S/R'}`)
-        .join(' + ')}${alternateEmail ? ` | Mail:${alternateEmail}` : ''}`;
+      const created = await cobrosService.registerPayment({
+        id: receiptDraftId,
+        codCliente: selectedCustomer.customerId,
+        invoiceId: selectedInvoiceTrajectories[0].invoice.id,
+        invoiceNumber: selectedInvoiceTrajectories[0].invoice.number,
+        customerName: selectedCustomer.name,
+        amount: targetTotal,
+        paymentMethod: primaryMethod,
+        reference: effectivePayments[0].reference || '',
+        receiptFileName: receiptFile?.name,
+        receiptContentBase64: receiptBase64,
+        signatureDataUrl: clientSig,
+        sellerSignatureDataUrl: sellerSig,
+        latitude: gps.latitude,
+        longitude: gps.longitude,
+        observaciones: observations.trim() || undefined,
+        correo: alternateEmail.trim() || undefined,
+        facturas: selectedInvoiceTrajectories.map(traj => ({
+          facturaId: traj.invoice.id,
+          numFactura: traj.invoice.number,
+          montoAbono: traj.montoAbonado
+        })),
+        pagos: effectivePayments.map(p => ({
+          tipo: p.method,
+          banco: p.method === 'efectivo' ? undefined : p.bank,
+          marcaTarjeta: p.method === 'tarjeta' ? p.cardBrand : undefined,
+          referencia: p.reference || undefined,
+          monto: p.amount
+        }))
+      });
 
-      // Registrar cada factura abonada manteniendo 100% compatibilidad con el endpoint actual de la API
-      for (const traj of selectedInvoiceTrajectories) {
-        await cobrosService.registerPayment({
-          invoiceId: traj.invoice.id,
-          invoiceNumber: traj.invoice.number,
-          customerName: selectedCustomer.name,
-          amount: traj.montoAbonado,
-          paymentMethod: primaryMethod,
-          reference: combinedReference.slice(0, 95),
-          receiptFileName: receiptFile?.name,
-          receiptContentBase64: receiptBase64,
-          signatureDataUrl: clientSig || sellerSig
-        });
-      }
-
+      setAssignedCorrelative(created.correlativo || (created.queuedOffline ? 'PENDIENTE-SYNC' : 'ASIGNADO'));
+      setAssignedMontoLetras(created.montoLetras || '');
       if (paymentLines.length === 0) {
         setPaymentLines(effectivePayments);
       }
@@ -310,12 +377,12 @@ export default function RegistroCobrosPage() {
                 Registrar cobro
               </h1>
               <p className="text-[11px] font-black uppercase tracking-widest text-[#00A9F4]">
-                {step === 4 ? 'Recibo Provisional Emitido' : `Paso ${step} de 3 · Correlativo ${autoCorrelative}`}
+                {step === 4 ? 'Recibo Provisional Emitido' : `Paso ${step} de 3 · Correlativo ${displayCorrelative}`}
               </p>
             </div>
           </div>
           <span className="rounded-xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-3 py-1.5 text-xs font-black text-[#00A9F4]">
-            {autoCorrelative}
+            {displayCorrelative}
           </span>
         </header>
 
@@ -492,7 +559,7 @@ export default function RegistroCobrosPage() {
               <div className="mb-6 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-4 border border-slate-200/70 dark:border-slate-700">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-[#00A9F4]">
-                    Recibo {autoCorrelative} · Facturas Asociadas ({selectedInvoiceTrajectories.length})
+                    Recibo ({displayCorrelative}) · Facturas Asociadas ({selectedInvoiceTrajectories.length})
                   </span>
                   <strong className="text-base font-black text-slate-800 dark:text-white">
                     Total Recibo: ${totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2 })}
@@ -694,13 +761,22 @@ export default function RegistroCobrosPage() {
               <label className="mb-6 flex min-h-20 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-surface-border dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold text-slate-500 dark:text-slate-300">
                 <Upload aria-hidden="true" size={18} className="mb-1 text-[#00A9F4]" />
                 <span className="max-w-full truncate px-3">
-                  {receiptFile?.name ?? 'Adjuntar foto de voucher / cheque / comprobante (Opcional)'}
+                  {receiptFile?.name ?? 'Adjuntar foto de voucher / cheque / comprobante (PNG, JPG o WEBP · máx. 5 MB)'}
                 </span>
                 <input
                   type="file"
-                  accept="image/*,.pdf"
+                  accept="image/png,image/jpeg,image/webp"
                   className="sr-only"
-                  onChange={event => setReceiptFile(event.target.files?.[0] ?? null)}
+                  onChange={event => {
+                    const file = event.target.files?.[0] ?? null;
+                    if (file && file.size > 5 * 1024 * 1024) {
+                      setError('El comprobante adjunto no puede superar 5 MB.');
+                      event.target.value = '';
+                      return;
+                    }
+                    setError('');
+                    setReceiptFile(file);
+                  }}
                 />
               </label>
 
@@ -769,7 +845,7 @@ export default function RegistroCobrosPage() {
               className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#00A9F4] text-sm font-black uppercase tracking-widest text-white shadow-lg disabled:opacity-60"
             >
               {loading ? <Loader2 className="animate-spin" size={18} /> : <Receipt size={18} />}
-              Confirmar Cobro y Generar Recibo ({autoCorrelative})
+              Confirmar Cobro y Generar Recibo
             </button>
           </form>
         )}
@@ -788,8 +864,13 @@ export default function RegistroCobrosPage() {
                       Recibo de Recepción de Pago Emitido
                     </span>
                     <h2 className="text-xl font-black text-slate-800 dark:text-white">
-                      Comprobante Nº {autoCorrelative}
+                      Comprobante Nº {displayCorrelative}
                     </h2>
+                    {assignedMontoLetras && (
+                      <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">
+                        SON: {assignedMontoLetras} DÓLARES
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="text-left sm:text-right text-xs text-slate-500">

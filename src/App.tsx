@@ -148,11 +148,13 @@ function App() {
             <Route path="config" element={<ProfilePage />} />
 
 
-            {/* ─── Redirects legacy ─── */}
+            {/* ─── Redirects legacy y catch-all para evitar pantalla en blanco ─── */}
             <Route path="home" element={<Navigate to="/app/cliente/home" replace />} />
+            <Route path="*" element={<RootRedirect />} />
 
           </Route>
         </Route>
+        <Route path="*" element={<RootRedirect />} />
         </Routes>
       </Suspense>
     </Router>
