@@ -35,6 +35,7 @@ const ClientesAsignadosPage = lazy(() => import('./features/dashboards/pages/Cli
 const PedidoDetailVendedorPage = lazy(() => import('./features/dashboards/pages/PedidoDetailVendedorPage'));
 const GerenteMetasPage = lazy(() => import('./features/dashboards/pages/GerenteMetasPage'));
 const GerenteVendedorMetasPage = lazy(() => import('./features/dashboards/pages/GerenteVendedorMetasPage'));
+const VendedorMetasPage = lazy(() => import('./features/dashboards/pages/VendedorMetasPage'));
 
 function RootRedirect() {
   const { user } = useAuth();
@@ -85,6 +86,7 @@ function App() {
             {/* ─── Vendedor ─── */}
             <Route element={<ProtectedRoute allowedRoles={['vendedor']} requiredPermissions="orders.read" />}>
               <Route path="vendedor/home" element={<DashboardVendedor />} />
+              <Route path="vendedor/metas" element={<VendedorMetasPage />} />
               <Route path="clientes" element={<ClientesAsignadosPage />} />
               <Route path="cobros" element={<HistorialPagosPage />} />
               <Route element={<ProtectedRoute requiredPermissions={['collections.read', 'collections.create']} />}>

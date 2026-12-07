@@ -47,6 +47,55 @@ export interface GoalItem {
   status?: string;
 }
 
+export interface SellerGoalsDivisionItem {
+  code: string;
+  name: string;
+  sales: number;
+  budget: number;
+  pending: number;
+  percentage: number;
+}
+
+export interface SellerGoalsMonthItem {
+  month: number;
+  label: string;
+  sales: number;
+  budget: number;
+  percentage: number;
+  collections: number;
+  collectionsBudget: number;
+}
+
+export interface SellerGoalsSummary {
+  periodType: 'mensual' | 'trimestral' | 'anual';
+  periodLabel: string;
+  year: number;
+  monthStart: number;
+  monthEnd: number;
+  currency: 'USD' | 'GTQ' | string;
+  sellerCode: string;
+  sales: {
+    achieved: number;
+    budget: number;
+    pending: number;
+    percentage: number;
+  };
+  collections: {
+    achieved: number;
+    budget: number;
+    hasBudget: boolean;
+    pending: number;
+    percentage: number;
+  };
+  divisions: SellerGoalsDivisionItem[];
+  months: SellerGoalsMonthItem[];
+}
+
+export function formatGoalCurrency(amount: number, currency: string = 'USD'): string {
+  const symbol = currency.toUpperCase() === 'GTQ' ? 'Q' : '$';
+  return `${symbol}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 interface BackendDivisionResponse {
   id: string;
   title: string;
@@ -156,5 +205,19 @@ export const goalsService = {
       divisions,
       sellers,
     };
+  },
+
+  async getSellerSummary(
+    periodo: 'mensual' | 'trimestral' | 'anual' = 'mensual',
+    valor?: string,
+    vendedor?: string,
+    year?: number
+  ): Promise<SellerGoalsSummary> {
+    const params = new URLSearchParams({ periodo });
+    if (valor) params.set('valor', valor);
+    if (vendedor) params.set('vendedor', vendedor);
+    if (year) params.set('year', String(year));
+    const response = await fetchApi<SellerGoalsSummary | { data: SellerGoalsSummary }>(`/goals/resumen?${params.toString()}`);
+    return 'data' in response && response.data ? response.data : (response as SellerGoalsSummary);
   },
 };

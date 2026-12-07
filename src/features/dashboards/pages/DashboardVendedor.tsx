@@ -1,13 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PackageSearch, Users, Landmark, FileText, Activity, MapPin, Loader2 } from 'lucide-react';
+import { PackageSearch, Users, Landmark, FileText, Activity, MapPin, Loader2, ChevronRight } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { getGeoLocation } from '../../../core/utils/geolocation';
 import { orderService } from '../../pedidos/services/order.service';
-import { cobrosService } from '../../cobros/services/cobros.service';
-import { goalsService } from '../services/goals.service';
+import { goalsService, formatGoalCurrency, type SellerGoalsSummary } from '../services/goals.service';
 import type { Order } from '../../../types';
 
 export default function DashboardVendedor() {
@@ -17,48 +16,18 @@ export default function DashboardVendedor() {
   const [geoLoading, setGeoLoading] = useState(false);
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [salesTotal, setSalesTotal] = useState<number | null>(null);
-  const [salesBudget, setSalesBudget] = useState<number>(25000);
-  const [collectionsTotal, setCollectionsTotal] = useState<number | null>(null);
-  const [collectionsBudget, setCollectionsBudget] = useState<number>(20000);
+  const [summary, setSummary] = useState<SellerGoalsSummary | null>(null);
   const [recentOrders, setRecentOrders] = useState<Order[]>([]);
   const [dataError, setDataError] = useState('');
 
   useEffect(() => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
     Promise.all([
-      orderService.getMyOrders(),
-      cobrosService.getPaymentHistory(),
-      goalsService.getGoals('mensual').catch(() => [])
+      orderService.getMyOrders().catch(() => [] as Order[]),
+      goalsService.getSellerSummary('mensual')
     ])
-      .then(([orders, payments, goals]) => {
+      .then(([orders, goalSummary]) => {
         setRecentOrders(orders.slice(0, 5));
-        const monthlyOrders = orders.filter(o => {
-          const d = new Date(o.dateCreated);
-          return Number.isNaN(d.getTime()) || (d.getMonth() === currentMonth && d.getFullYear() === currentYear);
-        });
-        const monthlyPayments = payments.filter(p => {
-          const d = new Date(p.date);
-          return Number.isNaN(d.getTime()) || (d.getMonth() === currentMonth && d.getFullYear() === currentYear);
-        });
-
-        const calcSales = (monthlyOrders.length > 0 ? monthlyOrders : orders).reduce((total, order) => total + order.totalAmount, 0);
-        const calcCollections = (monthlyPayments.length > 0 ? monthlyPayments : payments).reduce((total, payment) => total + payment.amount, 0);
-
-        setSalesTotal(calcSales);
-        setCollectionsTotal(calcCollections);
-
-        const totalGoalTarget = goals.reduce((acc, g) => acc + (g.target || 0), 0);
-        if (totalGoalTarget > 0) {
-          setSalesBudget(totalGoalTarget);
-          setCollectionsBudget(Math.round(totalGoalTarget * 0.85));
-        } else if (calcSales > 0) {
-          setSalesBudget(Math.max(25000, Math.ceil((calcSales * 1.25) / 1000) * 1000));
-          setCollectionsBudget(Math.max(20000, Math.ceil((Math.max(calcCollections, calcSales * 0.8) * 1.2) / 1000) * 1000));
-        }
+        setSummary(goalSummary);
       })
       .catch(caught => setDataError(caught instanceof Error ? caught.message : 'No fue posible cargar tus indicadores.'))
       .finally(() => setLoading(false));
@@ -108,11 +77,25 @@ export default function DashboardVendedor() {
             {/* Metas Card - Solid Style */}
             <div className="bg-[#00A9F4] rounded-[32px] p-6 text-white shadow-lg relative overflow-hidden">
               {dataError && <p role="alert" className="mb-4 rounded-xl bg-white/15 p-3 text-xs font-semibold">{dataError}</p>}
-              <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center">
-                  <Activity size={20} />
+              <div className="flex items-center justify-between gap-3 mb-6">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center">
+                    <Activity size={20} />
+                  </div>
+                  <div>
+                    <span className="font-black text-[15px] tracking-tight block">
+                      Rendimiento Mensual{summary?.periodLabel ? ` · ${summary.periodLabel}` : ''}
+                    </span>
+                  </div>
                 </div>
-                <span className="font-black text-[15px] tracking-tight">Rendimiento Mensual</span>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/vendedor/metas')}
+                  className="inline-flex items-center gap-1 bg-white/15 hover:bg-white/25 transition-colors px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider"
+                >
+                  <span>Por trimestre</span>
+                  <ChevronRight size={14} />
+                </button>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -120,7 +103,7 @@ export default function DashboardVendedor() {
                   <div className="flex items-center justify-between mb-1.5">
                     <p className="text-[10px] font-bold text-white/80 uppercase tracking-wider">Ventas del Mes</p>
                     <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded-full">
-                      {salesTotal !== null && salesBudget > 0 ? `${Math.min(100, Math.round((salesTotal / salesBudget) * 100))}%` : '0%'}
+                      {summary ? `${Math.min(999, Math.round(summary.sales.percentage))}%` : '0%'}
                     </span>
                   </div>
                   {loading ? (
@@ -128,28 +111,40 @@ export default function DashboardVendedor() {
                   ) : (
                     <div className="flex items-baseline justify-between gap-2">
                       <div>
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Alcanzado</span>
-                        <p className="text-xl font-black">{salesTotal === null ? '—' : `$${salesTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Facturado</span>
+                        <p className="text-xl font-black">
+                          {summary ? formatGoalCurrency(summary.sales.achieved, summary.currency) : '—'}
+                        </p>
                       </div>
                       <div className="text-right">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Presupuesto / Meta</span>
-                        <p className="text-sm font-black text-white/90">${salesBudget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Presupuesto</span>
+                        <p className="text-sm font-black text-white/90">
+                          {summary && summary.sales.budget > 0
+                            ? formatGoalCurrency(summary.sales.budget, summary.currency)
+                            : 'Sin meta'}
+                        </p>
                       </div>
                     </div>
                   )}
                   <div className="w-full h-2 bg-black/20 rounded-full mt-3 overflow-hidden">
                     <div
                       className="h-full bg-white rounded-full transition-all duration-500"
-                      style={{ width: salesTotal === null || salesBudget <= 0 ? '0%' : `${Math.min(100, Math.max(4, Math.round((salesTotal / salesBudget) * 100)))}%` }}
+                      style={{
+                        width: !summary || summary.sales.budget <= 0
+                          ? '0%'
+                          : `${Math.min(100, Math.max(summary.sales.achieved > 0 ? 4 : 0, Math.round(summary.sales.percentage)))}%`
+                      }}
                     />
                   </div>
                 </div>
                 <div className="bg-white/10 rounded-2xl p-4">
                   <div className="flex items-center justify-between mb-1.5">
                     <p className="text-[10px] font-bold text-white/80 uppercase tracking-wider">Cobros del Mes</p>
-                    <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded-full">
-                      {collectionsTotal !== null && collectionsBudget > 0 ? `${Math.min(100, Math.round((collectionsTotal / collectionsBudget) * 100))}%` : '0%'}
-                    </span>
+                    {summary?.collections.hasBudget && (
+                      <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded-full">
+                        {`${Math.min(999, Math.round(summary.collections.percentage))}%`}
+                      </span>
+                    )}
                   </div>
                   {loading ? (
                     <Skeleton className="h-6 w-32 bg-white/20" />
@@ -157,18 +152,28 @@ export default function DashboardVendedor() {
                     <div className="flex items-baseline justify-between gap-2">
                       <div>
                         <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Total Cobrado</span>
-                        <p className="text-xl font-black">{collectionsTotal === null ? '—' : `$${collectionsTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</p>
+                        <p className="text-xl font-black">
+                          {summary ? formatGoalCurrency(summary.collections.achieved, summary.currency) : '—'}
+                        </p>
                       </div>
                       <div className="text-right">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Meta por Cobrar</span>
-                        <p className="text-sm font-black text-white/90">${collectionsBudget.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/60 block">Meta de Cobro</span>
+                        <p className="text-sm font-black text-white/90">
+                          {summary?.collections.hasBudget
+                            ? formatGoalCurrency(summary.collections.budget, summary.currency)
+                            : 'Sin meta cargada'}
+                        </p>
                       </div>
                     </div>
                   )}
                   <div className="w-full h-2 bg-black/20 rounded-full mt-3 overflow-hidden">
                     <div
                       className="h-full bg-white rounded-full transition-all duration-500"
-                      style={{ width: collectionsTotal === null || collectionsBudget <= 0 ? '0%' : `${Math.min(100, Math.max(4, Math.round((collectionsTotal / collectionsBudget) * 100)))}%` }}
+                      style={{
+                        width: !summary || !summary.collections.hasBudget
+                          ? '0%'
+                          : `${Math.min(100, Math.max(summary.collections.achieved > 0 ? 4 : 0, Math.round(summary.collections.percentage)))}%`
+                      }}
                     />
                   </div>
                 </div>

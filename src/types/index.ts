@@ -162,6 +162,8 @@ export interface BackendLoginResponse {
   accessToken?: string;
   expiresAt?: string;
   email?: string;
+  division?: string;
+  pais?: string;
   permissions?: Permission[];
   claims?: string[];
   scope?: AccessScope;

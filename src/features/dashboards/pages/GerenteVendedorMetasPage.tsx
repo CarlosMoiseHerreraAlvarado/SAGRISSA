@@ -67,17 +67,15 @@ export default function GerenteVendedorMetasPage() {
           const normalizedDivs: DivisionGoal[] = DIVISION_KEYS.map((code: DivisionCode): DivisionGoal => {
             const existing = divMap.get(code);
             if (existing) return { ...existing, code };
-            // Presupuesto base si no existe registro
-            const defaultTarget = (code === 'AGR' || code === 'VET') ? 45000 : 0;
             return {
               id: `div-${code.toLowerCase()}`,
               code,
               name: code === 'AGR' ? 'Agrícola' : code === 'VET' ? 'Veterinaria' : code === 'IND' ? 'Industrial' : code === 'PRO' ? 'Proyectos' : 'Talleres',
-              projection: defaultTarget,
+              projection: 0,
               sales: 0,
-              pendingToSell: defaultTarget,
+              pendingToSell: 0,
               collections: 0,
-              pendingToCollect: defaultTarget,
+              pendingToCollect: 0,
               percentage: 0
             };
           });
