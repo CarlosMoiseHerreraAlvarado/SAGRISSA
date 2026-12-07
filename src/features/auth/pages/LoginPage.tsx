@@ -88,12 +88,13 @@ function buildUser(response: BackendLoginResponse, dui: string): User {
 }
 function formatDui(value: string): string {
   const trimmed = value.trim();
-  // Si contiene solo numeros y guiones, aplicar formato DUI salvadoreño 00000000-0
   if (/^[\d-]+$/.test(trimmed)) {
-    const digits = trimmed.replace(/\D/g, '').slice(0, 9);
-    return digits.length > 8 ? `${digits.slice(0, 8)}-${digits.slice(8)}` : digits;
+    const digits = trimmed.replace(/\D/g, '').slice(0, 15);
+    if (digits.length === 9) {
+      return `${digits.slice(0, 8)}-${digits.slice(8)}`;
+    }
+    return digits;
   }
-  // Si contiene letras (ej: admin, SVLCHIQUILLO), permitir el texto alfanumérico
   return trimmed;
 }
 
@@ -200,11 +201,11 @@ export default function LoginPage() {
             id="login-value"
             autoFocus
             type={step === 'pin' ? 'password' : 'text'}
-            inputMode={step === 'pin' ? 'numeric' : 'text'}
+            inputMode="text"
             value={fieldValue}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? 'login-error' : undefined}
-            placeholder={step === 'dui' ? '01166175-4 o admin' : 'Ingrese su PIN'}
+            placeholder={step === 'dui' ? 'Ingrese su DUI o usuario' : 'Ingrese su PIN o clave'}
             onChange={event => {
               setError('');
               if (step === 'dui') setDui(formatDui(event.target.value));
