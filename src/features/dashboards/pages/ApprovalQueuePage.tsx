@@ -174,10 +174,9 @@ export default function ApprovalQueuePage({ title, subtitle }: Props) {
           </div>
         </div>
 
-        {/* Date period badge matching PDF (06/06/22 - 06/10/22) */}
         <div className="flex items-center gap-2 self-start md:self-auto">
-          <span className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-2xl text-xs font-bold text-ink dark:text-slate-200 shadow-sm">
-            <Calendar size={14} className="text-brand-blue" /> Periodo Activo: 06/06/22 - 06/10/22
+          <span className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-2xl text-xs font-bold text-ink dark:text-slate-200 shadow-sm capitalize">
+            <Calendar size={14} className="text-brand-blue" /> Periodo Activo: {new Intl.DateTimeFormat('es-SV', { month: 'long', year: 'numeric' }).format(new Date())}
           </span>
         </div>
       </header>

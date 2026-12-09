@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
-import { goalsService, type PeriodGoalData } from '../services/goals.service';
+import { formatGoalCurrency, goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function SupervisorMetasPage() {
   const navigate = useNavigate();
@@ -51,18 +51,18 @@ export default function SupervisorMetasPage() {
             <div>
               <h2 className="text-lg font-black text-ink dark:text-white">Cumplimiento Mensual del Equipo</h2>
               <p className="text-xs text-ink-muted dark:text-slate-400 mt-1">
-                ${data.totalSales.toLocaleString()} vendidos de ${data.totalProjection.toLocaleString()} meta grupal
+                {formatGoalCurrency(data.totalSales, data.currency)} vendidos de {formatGoalCurrency(data.totalProjection, data.currency)} meta grupal
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-4 border-t border-surface-border dark:border-slate-800 text-left text-xs">
               <div className="p-3 bg-surface-soft dark:bg-slate-800/60 rounded-2xl">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Por Vender</span>
-                <strong className="text-sm font-black text-amber-600">${data.totalPendingToSell.toLocaleString()}</strong>
+                <strong className="text-sm font-black text-amber-600">{formatGoalCurrency(data.totalPendingToSell, data.currency)}</strong>
               </div>
               <div className="p-3 bg-surface-soft dark:bg-slate-800/60 rounded-2xl">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Cobros Realizados</span>
-                <strong className="text-sm font-black text-emerald-600">${data.totalCollections.toLocaleString()}</strong>
+                <strong className="text-sm font-black text-emerald-600">{formatGoalCurrency(data.totalCollections, data.currency)}</strong>
               </div>
             </div>
           </div>
@@ -102,8 +102,8 @@ export default function SupervisorMetasPage() {
                   </div>
 
                   <div className="flex justify-between text-xs font-semibold text-ink-muted dark:text-slate-400 pt-1">
-                    <span>Ventas: ${seller.sales.toLocaleString()}</span>
-                    <span>Cuota: ${seller.projection.toLocaleString()}</span>
+                    <span>Ventas: {formatGoalCurrency(seller.sales, data.currency)}</span>
+                    <span>Cuota: {formatGoalCurrency(seller.projection, data.currency)}</span>
                   </div>
                 </div>
               ))}

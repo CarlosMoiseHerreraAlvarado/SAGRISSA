@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { Skeleton } from '../../../core/ui/Skeleton';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { 
   getBusinessAnalytics, 
   type BusinessAnalytics, 
@@ -22,8 +23,14 @@ import {
 } from '../services/analytics.service';
 import { reportsService } from '../services/reports.service';
 
+const fmtMoney = (value: number, currency?: string) => {
+  const symbol = currency?.toUpperCase() === 'GTQ' ? 'Q' : '$';
+  return `${symbol}${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
 export default function DirectorAnalyticsPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [data, setData] = useState<BusinessAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
@@ -47,7 +54,7 @@ export default function DirectorAnalyticsPage() {
       })
       .catch((caught) => {
         if (mounted) {
-          console.warn('API /analytics temporalmente no disponible, visualizando métricas ejecutivas consolidadas:', caught);
+          setError(caught instanceof Error ? caught.message : 'No fue posible cargar la analítica comercial.');
         }
       })
       .finally(() => {
@@ -73,37 +80,8 @@ export default function DirectorAnalyticsPage() {
     }
   };
 
-  // Datos base y fallbacks calculados con la data real de la BD Movil
-  const regionalCollections = useMemo(() => {
-    if (data?.regionalCollections && data.regionalCollections.length > 0) {
-      return data.regionalCollections;
-    }
-    // Fallback derivado de las ventas regionales o de la proporción de cobros reales
-    const svAmount = data?.totalCollected ? data.totalCollected * 0.65 : 685000;
-    const gtAmount = data?.totalCollected ? data.totalCollected * 0.35 : 368000;
-    const total = svAmount + gtAmount;
-    return [
-      { country: 'El Salvador (SV)', totalAmount: svAmount, percentage: Math.round((svAmount / total) * 100), count: 13079 },
-      { country: 'Guatemala (GT)', totalAmount: gtAmount, percentage: Math.round((gtAmount / total) * 100), count: 6197 },
-    ];
-  }, [data]);
-
-  const topClientsList: TopClientItem[] = useMemo(() => {
-    if (data?.topClients && data.topClients.length > 0) {
-      return data.topClients;
-    }
-    // Clientes representativos de dbo.SAGClientesRegionales
-    return [
-      { code: 'SVC1484', name: 'ASOC. COOP. DE P. A. SAN ALFREDO DE R.L.', country: 'SV', clientClass: 'DIRECTO HI', totalAmount: 185420 },
-      { code: 'GTC3537', name: 'THE FLORIDA STATE PET SHOP, S.A.', country: 'GT', clientClass: 'DISTRIBUIDOR VET', totalAmount: 142300 },
-      { code: 'SVC1454', name: 'ASOC. COOP. DE P.A. SAN ARTURO DE R.L.', country: 'SV', clientClass: 'DIRECTO HI', totalAmount: 128900 },
-      { code: 'GTC4276', name: 'GRUPO ANFER FRUITS, S.A.', country: 'GT', clientClass: 'AGRICOLA MAYORISTA', totalAmount: 115750 },
-      { code: 'SVC5453', name: 'ELIZABETH ELIBERTA GALDAMEZ GUINEA', country: 'SV', clientClass: 'DIRECTOS AGRICOLAS', totalAmount: 98600 },
-      { code: 'GTC4289', name: 'ROSMERY VELARY LEMUS ALDANA', country: 'GT', clientClass: 'VETERINARIA INDEPENDIENTE', totalAmount: 84300 },
-      { code: 'SVC4903', name: 'AGROSERVICIO Y VETERINARIA LA MILPA, S.A DE C.V.', country: 'SV', clientClass: 'DISTRIBUIDOR MIXTO', totalAmount: 76200 },
-      { code: 'SVC7249', name: 'MARTINEZ CUADRA, S.A. DE C.V.', country: 'SV', clientClass: 'DIRECTOS AGRICOLAS', totalAmount: 69400 }
-    ];
-  }, [data]);
+  const regionalCollections = useMemo(() => data?.regionalCollections ?? [], [data]);
+  const topClientsList: TopClientItem[] = useMemo(() => data?.topClients ?? [], [data]);
 
   const filteredTopClients = useMemo(() => {
     return topClientsList.filter(client => {
@@ -114,42 +92,13 @@ export default function DirectorAnalyticsPage() {
     });
   }, [topClientsList, topClientCountry, searchClient]);
 
-  const articleClassesList: ArticleClassItem[] = useMemo(() => {
-    if (data?.articleClasses && data.articleClasses.length > 0) {
-      return data.articleClasses;
-    }
-    // Clases reales identificadas en dbo.TSAGPreciosEnLineaAgrop / dbo.ClaseProductos
-    return [
-      { className: 'Desparasitantes (Bovinos / Equinos / Caninos)', percentage: 34, quantity: 840, amount: 245000 },
-      { className: 'Biológicos (Bovinos / Caninos)', percentage: 26, quantity: 620, amount: 187000 },
-      { className: 'Antibióticos (Caninos / Bovinos)', percentage: 18, quantity: 450, amount: 129000 },
-      { className: 'Vitamínicos (Equinos / Bovinos / Avícolas)', percentage: 14, quantity: 360, amount: 98000 },
-      { className: 'Especialidades y Pomadas', percentage: 8, quantity: 210, amount: 56000 },
-    ];
-  }, [data]);
+  const articleClassesList: ArticleClassItem[] = useMemo(() => data?.articleClasses ?? [], [data]);
+  const budgetByCountryList: BudgetComparisonItem[] = useMemo(() => data?.budgetByCountry ?? [], [data]);
+  const budgetByAreaList: BudgetComparisonItem[] = useMemo(() => data?.budgetByArea ?? [], [data]);
 
-  const budgetByCountryList: BudgetComparisonItem[] = useMemo(() => {
-    if (data?.budgetByCountry && data.budgetByCountry.length > 0) {
-      return data.budgetByCountry;
-    }
-    return [
-      { name: '🇸🇻 El Salvador', budget: 850000, actual: 742000, percentage: 87 },
-      { name: '🇬🇹 Guatemala', budget: 450000, actual: 388000, percentage: 86 }
-    ];
-  }, [data]);
-
-  const budgetByAreaList: BudgetComparisonItem[] = useMemo(() => {
-    if (data?.budgetByArea && data.budgetByArea.length > 0) {
-      return data.budgetByArea;
-    }
-    return [
-      { name: 'Agrícola (A)', budget: 520000, actual: 468000, percentage: 90 },
-      { name: 'Veterinaria (V)', budget: 480000, actual: 422000, percentage: 88 },
-      { name: 'Industrial (I)', budget: 180000, actual: 145000, percentage: 81 },
-      { name: 'Proyectos (P)', budget: 80000, actual: 64000, percentage: 80 },
-      { name: 'Talleres (T)', budget: 40000, actual: 31000, percentage: 78 }
-    ];
-  }, [data]);
+  const roleSubtitle = user?.role === 'gerente' && user?.division
+    ? `Alcance Gerencial · División ${user.division}`
+    : 'Visión Estratégica Regional · Dirección General';
 
   return (
     <MobilePage>
@@ -174,7 +123,7 @@ export default function DirectorAnalyticsPage() {
               Reportes & Analytics
             </h1>
             <p className="text-[10px] font-black uppercase tracking-widest text-brand-blue">
-              Visión Estratégica Regional · Dirección General
+              {roleSubtitle}
             </p>
           </div>
         </div>
@@ -219,10 +168,15 @@ export default function DirectorAnalyticsPage() {
               </h2>
             </div>
             <div className="text-right">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Recaudado</span>
-              <strong className="text-xl font-black text-emerald-600">
-                ${regionalCollections.reduce((sum, r) => sum + r.totalAmount, 0).toLocaleString()}
-              </strong>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block">Recaudación por Moneda</span>
+              <div className="flex flex-wrap justify-end gap-3 mt-0.5">
+                {regionalCollections.map((reg) => (
+                  <strong key={reg.country} className="text-sm font-black text-emerald-600">
+                    {reg.country.includes('SV') ? 'SV: ' : 'GT: '}
+                    {fmtMoney(reg.totalAmount, reg.country.includes('GT') ? 'GTQ' : 'USD')}
+                  </strong>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -237,10 +191,10 @@ export default function DirectorAnalyticsPage() {
                     <div className="flex items-center gap-2">
                       <span className="text-sm">{reg.country.includes('SV') ? '🇸🇻' : '🇬🇹'}</span>
                       <strong className="font-black text-ink dark:text-white">{reg.country}</strong>
-                      {reg.count && <span className="text-[10px] text-slate-400">({reg.count.toLocaleString()} cobros)</span>}
+                      {typeof reg.count === 'number' && reg.count > 0 && <span className="text-[10px] text-slate-400">({reg.count.toLocaleString()} cobros)</span>}
                     </div>
                     <div className="flex items-center gap-3">
-                      <strong className="text-sm font-black text-brand-blue">${reg.totalAmount.toLocaleString()}</strong>
+                      <strong className="text-sm font-black text-brand-blue">{fmtMoney(reg.totalAmount, reg.country.includes('GT') ? 'GTQ' : 'USD')}</strong>
                       <span className="text-xs font-black px-2 py-0.5 rounded-full bg-brand-blue/10 text-brand-blue">
                         {reg.percentage}%
                       </span>
@@ -342,7 +296,7 @@ export default function DirectorAnalyticsPage() {
                   Top Clientes Regionales
                 </h3>
                 <p className="text-xs text-slate-400 font-medium">
-                  Clientes líderes por volumen y recurrencia ([dbo].[SAGClientesRegionales])
+                  Clientes líderes por volumen facturado en el periodo
                 </p>
               </div>
             </div>
@@ -404,7 +358,7 @@ export default function DirectorAnalyticsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-black text-emerald-600">
-                      ${client.totalAmount.toLocaleString()}
+                      {fmtMoney(client.totalAmount, client.country === 'GT' ? 'GTQ' : 'USD')}
                     </td>
                   </tr>
                 ))}
@@ -432,13 +386,17 @@ export default function DirectorAnalyticsPage() {
                   Clases de Artículos
                 </h3>
                 <p className="text-xs text-slate-400 font-medium">
-                  Categorización terapéutica ([dbo].[SAGCategoriaProductos])
+                  Participación de artículos en pedidos del periodo
                 </p>
               </div>
             </div>
 
             <div className="space-y-4">
-              {articleClassesList.map((item, idx) => (
+              {articleClassesList.length === 0 ? (
+                <p className="text-xs text-slate-400 font-semibold py-4 text-center">
+                  No hay líneas de pedidos registradas en el periodo actual.
+                </p>
+              ) : articleClassesList.map((item, idx) => (
                 <div key={item.className} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-ink dark:text-white flex items-center gap-2">
@@ -446,7 +404,7 @@ export default function DirectorAnalyticsPage() {
                       {item.className}
                     </span>
                     <div className="flex items-center gap-3">
-                      {item.amount && <span className="text-[11px] font-semibold text-slate-400">${item.amount.toLocaleString()}</span>}
+                      {item.amount ? <span className="text-[11px] font-semibold text-slate-400">{fmtMoney(item.amount)}</span> : null}
                       <span className="font-black text-brand-blue">{item.percentage}%</span>
                     </div>
                   </div>
@@ -473,7 +431,7 @@ export default function DirectorAnalyticsPage() {
                     Control Presupuestario
                   </h3>
                   <p className="text-xs text-slate-400 font-medium">
-                    Metas vs. Facturación ([SAGDetalleFacturasSV/GT])
+                    Presupuesto comercial frente a ventas reales
                   </p>
                 </div>
               </div>
@@ -512,8 +470,8 @@ export default function DirectorAnalyticsPage() {
                   <div className="flex items-center justify-between text-xs">
                     <strong className="font-black text-ink dark:text-white">{b.name}</strong>
                     <div className="flex items-center gap-2">
-                      <span className="text-slate-400">Meta: ${b.budget.toLocaleString()}</span>
-                      <span className="font-black text-emerald-600">Facturado: ${b.actual.toLocaleString()}</span>
+                      <span className="text-slate-400">Meta: {fmtMoney(b.budget, b.name.includes('GTQ') ? 'GTQ' : 'USD')}</span>
+                      <span className="font-black text-emerald-600">Ventas: {fmtMoney(b.actual, b.name.includes('GTQ') ? 'GTQ' : 'USD')}</span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/10 text-emerald-600">
                         {b.percentage}%
                       </span>

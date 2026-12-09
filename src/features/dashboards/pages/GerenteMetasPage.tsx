@@ -3,17 +3,19 @@ import { Loader2, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
-import { goalsService, type PeriodGoalData } from '../services/goals.service';
+import { formatGoalCurrency, goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function GerenteMetasPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const metasBasePath = user?.role === 'director' ? '/app/director/metas' : '/app/gerente/metas';
+  const defaultCountry: 'SV' | 'GT' = (user?.country || '').toUpperCase().includes('GUATEMALA') || (user?.country || '').toUpperCase() === 'GT' ? 'GT' : 'SV';
   const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
   const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
   const [periodType, setPeriodType] = useState<'mensual' | 'trimestral' | 'anual'>('mensual');
   const [selectedMonth, setSelectedMonth] = useState(currentMonthLabel);
   const [selectedQuarter, setSelectedQuarter] = useState('T4');
+  const [selectedCountry, setSelectedCountry] = useState<'SV' | 'GT'>(defaultCountry);
   const [activeDivision, setActiveDivision] = useState<string>('all');
   const [data, setData] = useState<PeriodGoalData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -24,14 +26,16 @@ export default function GerenteMetasPage() {
 
   useEffect(() => {
     const label = periodType === 'mensual' ? selectedMonth : periodType === 'trimestral' ? selectedQuarter : 'Anual';
-    goalsService.getPeriodGoalData(periodType, label)
+    goalsService.getPeriodGoalData(periodType, label, undefined, selectedCountry)
       .then(setData)
       .finally(() => setLoading(false));
-  }, [periodType, selectedMonth, selectedQuarter]);
+  }, [periodType, selectedMonth, selectedQuarter, selectedCountry]);
 
   const filteredDivisions = data?.divisions.filter(d => 
     activeDivision === 'all' || d.code === activeDivision
   ) || [];
+
+  const currency = data?.currency || (selectedCountry === 'GT' ? 'GTQ' : 'USD');
 
   return (
     <MobilePage>
@@ -40,12 +44,30 @@ export default function GerenteMetasPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-black text-ink dark:text-white tracking-tight">Metas y Desempeño</h1>
           <p className="text-[11px] font-black uppercase tracking-widest text-brand-blue">
-            Control Gerencial · 5 Divisiones Comerciales
+            {user?.role === 'gerente' && user?.division
+              ? `Control Gerencial · División ${user.division} (${currency})`
+              : `Control Ejecutivo · Divisiones Comerciales (${currency})`}
           </p>
         </div>
 
-        {/* Temporal Filters */}
-        <div className="flex items-center gap-2">
+        {/* Temporal & Country Filters */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex p-1 bg-surface-soft dark:bg-slate-800 rounded-2xl border border-surface-border dark:border-slate-700">
+            {(['SV', 'GT'] as const).map(c => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setSelectedCountry(c)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
+                  selectedCountry === c
+                    ? 'bg-brand-blue text-white shadow-sm'
+                    : 'text-ink-muted dark:text-slate-400 hover:text-ink dark:hover:text-white'
+                }`}
+              >
+                {c === 'SV' ? 'SV (USD)' : 'GT (GTQ)'}
+              </button>
+            ))}
+          </div>
           <div className="flex p-1 bg-surface-soft dark:bg-slate-800 rounded-2xl border border-surface-border dark:border-slate-700">
             {(['mensual', 'trimestral', 'anual'] as const).map(p => (
               <button
@@ -127,7 +149,7 @@ export default function GerenteMetasPage() {
                   Resumen Global · {data.periodLabel}
                 </span>
                 <h2 className="text-2xl md:text-3xl font-black text-ink dark:text-white mt-1">
-                  ${data.totalSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {formatGoalCurrency(data.totalSales, currency)}
                 </h2>
                 <p className="text-xs font-bold text-slate-400 mt-0.5">
                   Ventas Consolidadas ({data.progressPercentage}% de la proyección total)
@@ -138,7 +160,7 @@ export default function GerenteMetasPage() {
                 <div className="text-right">
                   <span className="text-[10px] font-bold text-slate-400 uppercase block">Proyección Total</span>
                   <span className="text-base font-black text-ink dark:text-white">
-                    ${data.totalProjection.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    {formatGoalCurrency(data.totalProjection, currency)}
                   </span>
                 </div>
               </div>
@@ -163,19 +185,19 @@ export default function GerenteMetasPage() {
               <div className="p-4 bg-surface-soft dark:bg-slate-800/60 rounded-2xl border border-surface-border dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Ventas Logradas</span>
                 <p className="text-lg font-black text-emerald-600 mt-1">
-                  ${data.totalSales.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {formatGoalCurrency(data.totalSales, currency)}
                 </p>
               </div>
               <div className="p-4 bg-surface-soft dark:bg-slate-800/60 rounded-2xl border border-surface-border dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Por Vender (Restante)</span>
                 <p className="text-lg font-black text-amber-600 mt-1">
-                  ${data.totalPendingToSell.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {formatGoalCurrency(data.totalPendingToSell, currency)}
                 </p>
               </div>
               <div className="p-4 bg-surface-soft dark:bg-slate-800/60 rounded-2xl border border-surface-border dark:border-slate-800">
                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Total Cobrado</span>
                 <p className="text-lg font-black text-brand-blue mt-1">
-                  ${data.totalCollections.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {formatGoalCurrency(data.totalCollections, currency)}
                 </p>
               </div>
             </div>
@@ -234,19 +256,19 @@ export default function GerenteMetasPage() {
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-surface-border dark:border-slate-800">
                   <div>
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Ventas</span>
-                    <strong className="text-ink dark:text-white">${div.sales.toLocaleString()}</strong>
+                    <strong className="text-ink dark:text-white">{formatGoalCurrency(div.sales, currency)}</strong>
                   </div>
                   <div className="text-right">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Proyección</span>
-                    <strong className="text-slate-500 dark:text-slate-400">${div.projection.toLocaleString()}</strong>
+                    <strong className="text-slate-500 dark:text-slate-400">{formatGoalCurrency(div.projection, currency)}</strong>
                   </div>
                   <div className="pt-1">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Por Vender</span>
-                    <strong className="text-amber-600">${div.pendingToSell.toLocaleString()}</strong>
+                    <strong className="text-amber-600">{formatGoalCurrency(div.pendingToSell, currency)}</strong>
                   </div>
                   <div className="text-right pt-1">
                     <span className="text-[9px] font-bold text-slate-400 uppercase block">Cobros</span>
-                    <strong className="text-emerald-600">${div.collections.toLocaleString()}</strong>
+                    <strong className="text-emerald-600">{formatGoalCurrency(div.collections, currency)}</strong>
                   </div>
                 </div>
               </div>
@@ -294,7 +316,7 @@ export default function GerenteMetasPage() {
                     <div>
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">Ventas Logradas</span>
                       <strong className="text-sm font-black text-ink dark:text-white">
-                        ${seller.sales.toLocaleString()}
+                        {formatGoalCurrency(seller.sales, currency)}
                       </strong>
                     </div>
                     <div className="w-16">

@@ -27,6 +27,7 @@ export interface SellerPerformance {
 export interface PeriodGoalData {
   periodType: 'mensual' | 'trimestral' | 'anual';
   periodLabel: string;
+  currency: 'USD' | 'GTQ' | string;
   totalProjection: number;
   totalSales: number;
   totalPendingToSell: number;
@@ -108,6 +109,7 @@ interface BackendDivisionResponse {
   percentage: number;
   current: number;
   target: number;
+  unit?: string;
 }
 
 interface BackendTeamResponse {
@@ -116,6 +118,8 @@ interface BackendTeamResponse {
   code?: string;
   role: string;
   monthlySales: number;
+  projection?: number;
+  collections?: number;
   performance: number;
   region: string;
   division?: string;
@@ -141,13 +145,15 @@ export const goalsService = {
   async getPeriodGoalData(
     periodType: 'mensual' | 'trimestral' | 'anual',
     periodValue: string = 'Noviembre',
-    vendedor?: string
+    vendedor?: string,
+    pais?: 'SV' | 'GT'
   ): Promise<PeriodGoalData> {
     const params = new URLSearchParams({
       scope: periodType,
       periodo: periodType,
       valor: periodValue,
-      ...(vendedor ? { vendedor } : {})
+      ...(vendedor ? { vendedor } : {}),
+      ...(pais ? { pais } : {})
     });
     const query = `?${params.toString()}`;
     const [goalsRes, teamRes] = await Promise.all([
@@ -157,6 +163,10 @@ export const goalsService = {
 
     const rawDivisions = Array.isArray(goalsRes) ? goalsRes : Array.isArray(goalsRes?.data) ? goalsRes.data : [];
     const rawTeam = Array.isArray(teamRes) ? teamRes : Array.isArray(teamRes?.data) ? teamRes.data : [];
+
+    const currency = pais === 'GT'
+      ? 'GTQ'
+      : (rawDivisions[0]?.unit || 'USD');
 
     const divisions: DivisionGoal[] = rawDivisions.map(d => {
       const proj = Number(d.projection || d.target || 0);
@@ -180,22 +190,23 @@ export const goalsService = {
       name: t.name || 'Vendedor Comercial',
       code: t.code || t.id || `seller-${idx + 1}`,
       sales: Number(t.monthlySales || 0),
-      projection: 0,
-      collections: 0,
+      projection: Number(t.projection || 0),
+      collections: Number(t.collections || 0),
       percentage: Number(t.performance || 0),
       division: t.division || 'Sin división',
     }));
 
     const totalProj = divisions.reduce((sum, d) => sum + d.projection, 0);
     const totalSales = divisions.reduce((sum, d) => sum + d.sales, 0);
-    const totalPendingToSell = totalProj - totalSales;
+    const totalPendingToSell = Math.max(0, totalProj - totalSales);
     const totalColl = divisions.reduce((sum, d) => sum + d.collections, 0);
-    const totalPendingToCollect = totalProj - totalColl;
+    const totalPendingToCollect = Math.max(0, totalProj - totalColl);
     const progress = totalProj > 0 ? Math.round((totalSales / totalProj) * 100) : 0;
 
     return {
       periodType,
       periodLabel: periodValue,
+      currency,
       totalProjection: totalProj,
       totalSales: totalSales,
       totalPendingToSell: totalPendingToSell,
