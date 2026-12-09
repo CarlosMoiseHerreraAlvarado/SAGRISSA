@@ -25,10 +25,19 @@ export default function GerenteMetasPage() {
   const quarters = ['T1 (Ene-Mar)', 'T2 (Abr-Jun)', 'T3 (Jul-Sep)', 'T4 (Oct-Dic)'];
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
     const label = periodType === 'mensual' ? selectedMonth : periodType === 'trimestral' ? selectedQuarter : 'Anual';
     goalsService.getPeriodGoalData(periodType, label, undefined, selectedCountry)
-      .then(setData)
-      .finally(() => setLoading(false));
+      .then(res => {
+        if (active) setData(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [periodType, selectedMonth, selectedQuarter, selectedCountry]);
 
   const filteredDivisions = data?.divisions.filter(d => 
@@ -230,50 +239,56 @@ export default function GerenteMetasPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredDivisions.map(div => (
-              <div 
-                key={div.id} 
-                className="p-5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl shadow-card dark:shadow-card-dark space-y-4"
-              >
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="px-2.5 py-0.5 bg-brand-blue/10 text-brand-blue rounded-full text-[10px] font-black uppercase tracking-widest">
-                      {div.code}
-                    </span>
-                    <h4 className="text-base font-black text-ink dark:text-white mt-1.5">{div.name}</h4>
+          {filteredDivisions.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm font-semibold text-ink-muted dark:text-slate-400">
+              No hay ventas ni presupuesto registrados para el periodo y país seleccionado.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredDivisions.map(div => (
+                <div 
+                  key={div.id} 
+                  className="p-5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl shadow-card dark:shadow-card-dark space-y-4"
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="px-2.5 py-0.5 bg-brand-blue/10 text-brand-blue rounded-full text-[10px] font-black uppercase tracking-widest">
+                        {div.code}
+                      </span>
+                      <h4 className="text-base font-black text-ink dark:text-white mt-1.5">{div.name}</h4>
+                    </div>
+                    <span className="text-base font-black text-brand-blue">{div.percentage}%</span>
                   </div>
-                  <span className="text-base font-black text-brand-blue">{div.percentage}%</span>
-                </div>
 
-                <div className="w-full h-2 bg-surface-soft dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div 
-                    className="h-full bg-brand-blue rounded-full"
-                    style={{ width: `${Math.min(100, div.percentage)}%` }}
-                  />
-                </div>
+                  <div className="w-full h-2 bg-surface-soft dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div 
+                      className="h-full bg-brand-blue rounded-full"
+                      style={{ width: `${Math.min(100, div.percentage)}%` }}
+                    />
+                  </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-surface-border dark:border-slate-800">
-                  <div>
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">Ventas</span>
-                    <strong className="text-ink dark:text-white">{formatGoalCurrency(div.sales, currency)}</strong>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">Proyección</span>
-                    <strong className="text-slate-500 dark:text-slate-400">{formatGoalCurrency(div.projection, currency)}</strong>
-                  </div>
-                  <div className="pt-1">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">Por Vender</span>
-                    <strong className="text-amber-600">{formatGoalCurrency(div.pendingToSell, currency)}</strong>
-                  </div>
-                  <div className="text-right pt-1">
-                    <span className="text-[9px] font-bold text-slate-400 uppercase block">Cobros</span>
-                    <strong className="text-emerald-600">{formatGoalCurrency(div.collections, currency)}</strong>
+                  <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-surface-border dark:border-slate-800">
+                    <div>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Ventas</span>
+                      <strong className="text-ink dark:text-white">{formatGoalCurrency(div.sales, currency)}</strong>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Proyección</span>
+                      <strong className="text-slate-500 dark:text-slate-400">{formatGoalCurrency(div.projection, currency)}</strong>
+                    </div>
+                    <div className="pt-1">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Por Vender</span>
+                      <strong className="text-amber-600">{formatGoalCurrency(div.pendingToSell, currency)}</strong>
+                    </div>
+                    <div className="text-right pt-1">
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Cobros</span>
+                      <strong className="text-emerald-600">{formatGoalCurrency(div.collections, currency)}</strong>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Sellers Group Ranking Section (Matching PDF) */}
@@ -301,7 +316,7 @@ export default function GerenteMetasPage() {
                   return !q || seller.name.toLowerCase().includes(q) || seller.code.toLowerCase().includes(q);
                 })
                 .map(seller => (
-                <div key={seller.id} className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer" onClick={() => navigate(`${metasBasePath}/vendedor/${encodeURIComponent(seller.code || seller.id)}`)}>
+                <div key={seller.id} className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer" onClick={() => navigate(`${metasBasePath}/vendedor/${encodeURIComponent(seller.code || seller.id)}?pais=${selectedCountry}`)}>
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full bg-brand-blue/10 text-brand-blue flex items-center justify-center font-black text-xs">
                       {seller.name.split(' ').map(n => n[0]).slice(0, 2).join('')}

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, User, Calendar, Loader2 } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
-import { goalsService, type DivisionGoal, type SellerPerformance } from '../services/goals.service';
+import { formatGoalCurrency, goalsService, type DivisionGoal, type SellerPerformance } from '../services/goals.service';
 
 const DIVISION_KEYS = ['AGR', 'IND', 'PRO', 'VET', 'TAL'] as const;
 type DivisionCode = typeof DIVISION_KEYS[number];
@@ -20,12 +20,28 @@ interface PeriodBlock {
 
 export default function GerenteVendedorMetasPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const metasBasePath = user?.role === 'director' ? '/app/director/metas' : '/app/gerente/metas';
 
+  const paisParam = (searchParams.get('pais') || '').trim().toUpperCase();
+  const normalizedId = (id || '').trim().toUpperCase();
+  const rawUserCountry = (user?.country || user?.scope?.country || '').trim().toUpperCase();
+  const sellerCountry: 'SV' | 'GT' =
+    paisParam === 'GT' || paisParam === 'SV'
+      ? (paisParam as 'SV' | 'GT')
+      : normalizedId.startsWith('GT')
+        ? 'GT'
+        : normalizedId.startsWith('SV')
+          ? 'SV'
+          : rawUserCountry === 'GT' || rawUserCountry.includes('GUATEMALA')
+            ? 'GT'
+            : 'SV';
+
   const [loading, setLoading] = useState(true);
   const [seller, setSeller] = useState<SellerPerformance | null>(null);
+  const [currency, setCurrency] = useState<'USD' | 'GTQ' | string>(sellerCountry === 'GT' ? 'GTQ' : 'USD');
   const [periods, setPeriods] = useState<PeriodBlock[]>([]);
   const [selectedView, setSelectedView] = useState<'all' | 'mes' | 'T1' | 'T2' | 'T3' | 'T4'>('all');
 
@@ -37,29 +53,30 @@ export default function GerenteVendedorMetasPage() {
         const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
         const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
 
-        // Fetch team to get seller name/info
-        const teamData = await goalsService.getPeriodGoalData('mensual', currentMonthLabel, id);
-        const currentSeller = teamData.sellers.find(s => s.id === id || s.code === id) || {
+        // Fetch all 5 required periods (mesData also provides seller info)
+        const [mesData, t1Data, t2Data, t3Data, t4Data] = await Promise.all([
+          goalsService.getPeriodGoalData('mensual', currentMonthLabel, id, sellerCountry),
+          goalsService.getPeriodGoalData('trimestral', 'T1', id, sellerCountry),
+          goalsService.getPeriodGoalData('trimestral', 'T2', id, sellerCountry),
+          goalsService.getPeriodGoalData('trimestral', 'T3', id, sellerCountry),
+          goalsService.getPeriodGoalData('trimestral', 'T4', id, sellerCountry),
+        ]);
+
+        const currentSeller = mesData.sellers.find(s => s.id === id || s.code === id) || {
           id: id || '0',
           name: id?.startsWith('SV') || id?.startsWith('GT') ? `Vendedor ${id}` : 'Vendedor Comercial',
-          code: id || 'TEST-VEND-001',
-          sales: teamData.sellers[0]?.sales || 0,
+          code: id || '—',
+          sales: mesData.sellers[0]?.sales || 0,
           projection: 0,
           collections: 0,
-          percentage: teamData.sellers[0]?.percentage || 0,
-          division: teamData.sellers[0]?.division || 'División Comercial'
+          percentage: mesData.sellers[0]?.percentage || 0,
+          division: mesData.sellers[0]?.division || 'División Comercial'
         };
 
-        if (isMounted) setSeller(currentSeller);
-
-        // Fetch all 5 required periods
-        const [mesData, t1Data, t2Data, t3Data, t4Data] = await Promise.all([
-          goalsService.getPeriodGoalData('mensual', currentMonthLabel, id),
-          goalsService.getPeriodGoalData('trimestral', 'T1', id),
-          goalsService.getPeriodGoalData('trimestral', 'T2', id),
-          goalsService.getPeriodGoalData('trimestral', 'T3', id),
-          goalsService.getPeriodGoalData('trimestral', 'T4', id),
-        ]);
+        if (isMounted) {
+          setSeller(currentSeller);
+          setCurrency(mesData.currency || (sellerCountry === 'GT' ? 'GTQ' : 'USD'));
+        }
 
         const buildBlock = (key: string, title: string, type: 'mensual' | 'trimestral', val: string, res: typeof mesData): PeriodBlock => {
           // Asegurar que siempre existan las 5 divisiones del Word (AGR, IND, PRO, VET, TAL)
@@ -112,7 +129,7 @@ export default function GerenteVendedorMetasPage() {
 
     void loadData();
     return () => { isMounted = false; };
-  }, [id]);
+  }, [id, sellerCountry]);
 
   const visiblePeriods = selectedView === 'all' 
     ? periods 
@@ -168,7 +185,7 @@ export default function GerenteVendedorMetasPage() {
             <div>
               <span className="text-[10px] font-bold text-slate-400 uppercase block">Ventas Logradas</span>
               <span className="text-lg font-black text-emerald-600">
-                ${seller?.sales.toLocaleString() || '0'}
+                {formatGoalCurrency(seller?.sales ?? 0, currency)}
               </span>
             </div>
             <div className="border-l border-surface-border dark:border-slate-800 pl-4">
@@ -243,8 +260,8 @@ export default function GerenteVendedorMetasPage() {
                     </h3>
                   </div>
                   <div className="flex items-center gap-4 text-xs font-semibold text-slate-400">
-                    <span>Meta: <strong className="text-ink dark:text-white font-black">${period.totalProjection.toLocaleString()}</strong></span>
-                    <span>Vendido: <strong className="text-emerald-600 font-black">${period.totalSales.toLocaleString()}</strong></span>
+                    <span>Meta: <strong className="text-ink dark:text-white font-black">{formatGoalCurrency(period.totalProjection, currency)}</strong></span>
+                    <span>Vendido: <strong className="text-emerald-600 font-black">{formatGoalCurrency(period.totalSales, currency)}</strong></span>
                   </div>
                 </div>
 
@@ -268,7 +285,7 @@ export default function GerenteVendedorMetasPage() {
                         <tr className="font-black text-ink dark:text-white">
                           {period.divisions.map(d => (
                             <td key={d.code} className="whitespace-nowrap py-3 px-3">
-                              ${d.projection.toLocaleString()}
+                              {formatGoalCurrency(d.projection, currency)}
                             </td>
                           ))}
                         </tr>
@@ -308,7 +325,7 @@ export default function GerenteVendedorMetasPage() {
                           {/* Tooltip / Badge flotante con el valor vendido */}
                           {d.sales > 0 && (
                             <div className="mb-1 px-1.5 py-0.5 rounded bg-ink text-white dark:bg-white dark:text-ink text-[10px] font-black shadow-sm">
-                              ${d.sales.toLocaleString()}
+                              {formatGoalCurrency(d.sales, currency)}
                             </div>
                           )}
 
@@ -319,7 +336,7 @@ export default function GerenteVendedorMetasPage() {
                               <div
                                 style={{ height: `${Math.max(4, diffHeight)}%` }}
                                 className="w-full bg-amber-500 hover:bg-amber-400 transition-all flex items-center justify-center"
-                                title={`Diferencia: $${diff.toLocaleString()}`}
+                                title={`Diferencia: ${formatGoalCurrency(diff, currency)}`}
                               />
                             )}
                             {/* Parte inferior azul (Vendido) */}
@@ -327,7 +344,7 @@ export default function GerenteVendedorMetasPage() {
                               <div
                                 style={{ height: `${Math.max(4, soldHeight)}%` }}
                                 className="w-full bg-sky-500 hover:bg-sky-400 transition-all flex items-center justify-center"
-                                title={`Vendido: $${d.sales.toLocaleString()}`}
+                                title={`Vendido: ${formatGoalCurrency(d.sales, currency)}`}
                               />
                             )}
                           </div>

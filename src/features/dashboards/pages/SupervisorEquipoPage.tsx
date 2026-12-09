@@ -2,9 +2,11 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, User, Phone, Mail, MapPin, MoreVertical, TrendingUp, TrendingDown } from 'lucide-react';
 
+import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { fetchApi } from '../../../core/api/api.config';
+import { formatGoalCurrency } from '../services/goals.service';
 
 interface TeamMember {
   id: string;
@@ -19,6 +21,17 @@ interface TeamMember {
 
 export default function SupervisorEquipoPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const rawCountry = (user?.country || user?.scope?.country || '').toUpperCase();
+  const countryCode: 'SV' | 'GT' =
+    rawCountry === 'GT' ||
+    rawCountry.includes('GUATEMALA') ||
+    (user?.id || '').toUpperCase().startsWith('GT') ||
+    (user?.scope?.sellerIds?.[0] || '').toUpperCase().startsWith('GT')
+      ? 'GT'
+      : 'SV';
+  const currency = countryCode === 'GT' ? 'GTQ' : 'USD';
+
   const [loading, setLoading] = useState(true);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [error, setError] = useState('');
@@ -64,7 +77,7 @@ export default function SupervisorEquipoPage() {
           <div className="grid grid-cols-2 gap-4">
              <div className="bg-slate-900 rounded-[32px] p-6 text-white shadow-xl relative overflow-hidden">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">Ventas Totales</p>
-                <p className="text-2xl font-black tracking-tight">${team.reduce((acc, m) => acc + m.monthlySales, 0).toLocaleString()}</p>
+                <p className="text-2xl font-black tracking-tight">{formatGoalCurrency(team.reduce((acc, m) => acc + m.monthlySales, 0), currency)}</p>
                 <div className="absolute -right-4 -bottom-4 opacity-10">
                    <TrendingUp size={80} />
                 </div>
@@ -72,7 +85,7 @@ export default function SupervisorEquipoPage() {
              <div className="bg-white border border-slate-100 rounded-[32px] p-6 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-1">Prom. Rendimiento</p>
                 <p className="text-2xl font-black text-slate-800 tracking-tight">
-                   {Math.round(team.reduce((acc, m) => acc + m.performance, 0) / team.length)}%
+                   {team.length > 0 ? Math.round(team.reduce((acc, m) => acc + m.performance, 0) / team.length) : 0}%
                 </p>
              </div>
           </div>
@@ -108,7 +121,7 @@ export default function SupervisorEquipoPage() {
                   <div className="bg-slate-50/50 rounded-2xl p-4 border border-slate-100/50">
                     <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-1">Ventas Mes</p>
                     <div className="flex items-center justify-between">
-                      <span className="text-[16px] font-black text-slate-800">${member.monthlySales.toLocaleString()}</span>
+                      <span className="text-[16px] font-black text-slate-800">{formatGoalCurrency(member.monthlySales, currency)}</span>
                       {member.performance >= 80 ? (
                         <TrendingUp size={16} className="text-emerald-500" />
                       ) : (

@@ -1,19 +1,43 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { formatGoalCurrency, goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function SupervisorMetasPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const rawCountry = (user?.country || user?.scope?.country || '').toUpperCase();
+  const countryCode: 'SV' | 'GT' =
+    rawCountry === 'GT' ||
+    rawCountry.includes('GUATEMALA') ||
+    (user?.id || '').toUpperCase().startsWith('GT') ||
+    (user?.scope?.sellerIds?.[0] || '').toUpperCase().startsWith('GT')
+      ? 'GT'
+      : 'SV';
+
   const [data, setData] = useState<PeriodGoalData | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    goalsService.getPeriodGoalData('mensual', 'Periodo actual')
-      .then(setData)
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    setLoading(true);
+    const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
+    const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
+
+    goalsService.getPeriodGoalData('mensual', currentMonthLabel, undefined, countryCode)
+      .then(res => {
+        if (active) setData(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [countryCode]);
 
   return (
     <MobilePage>
@@ -75,39 +99,45 @@ export default function SupervisorMetasPage() {
               Vendedores a Cargo ({data.sellers.length})
             </h3>
             
-            <div className="space-y-3">
-              {data.sellers.map(seller => (
-                <div 
-                  key={seller.id}
-                  className="p-5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl shadow-card dark:shadow-card-dark space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-brand-blue/10 text-brand-blue flex items-center justify-center font-black text-xs">
-                        {seller.name.split(' ').map(n => n[0]).slice(0, 2).join('')}
+            {data.sellers.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm font-semibold text-ink-muted dark:text-slate-400">
+                No hay vendedores ni metas registradas para tu alcance en este periodo.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {data.sellers.map(seller => (
+                  <div 
+                    key={seller.id}
+                    className="p-5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl shadow-card dark:shadow-card-dark space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-brand-blue/10 text-brand-blue flex items-center justify-center font-black text-xs">
+                          {seller.name.split(' ').map(n => n[0]).slice(0, 2).join('')}
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-black text-ink dark:text-white">{seller.name}</h4>
+                          <p className="text-xs text-slate-400 font-semibold">{seller.division} · {seller.code}</p>
+                        </div>
                       </div>
-                      <div>
-                        <h4 className="text-sm font-black text-ink dark:text-white">{seller.name}</h4>
-                        <p className="text-xs text-slate-400 font-semibold">{seller.division} · {seller.code}</p>
-                      </div>
+                      <span className="text-sm font-black text-brand-blue">{seller.percentage}%</span>
                     </div>
-                    <span className="text-sm font-black text-brand-blue">{seller.percentage}%</span>
-                  </div>
 
-                  <div className="w-full h-2 bg-surface-soft dark:bg-slate-800 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-brand-blue rounded-full"
-                      style={{ width: `${Math.min(100, seller.percentage)}%` }}
-                    />
-                  </div>
+                    <div className="w-full h-2 bg-surface-soft dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div 
+                        className="h-full bg-brand-blue rounded-full"
+                        style={{ width: `${Math.min(100, seller.percentage)}%` }}
+                      />
+                    </div>
 
-                  <div className="flex justify-between text-xs font-semibold text-ink-muted dark:text-slate-400 pt-1">
-                    <span>Ventas: {formatGoalCurrency(seller.sales, data.currency)}</span>
-                    <span>Cuota: {formatGoalCurrency(seller.projection, data.currency)}</span>
+                    <div className="flex justify-between text-xs font-semibold text-ink-muted dark:text-slate-400 pt-1">
+                      <span>Ventas: {formatGoalCurrency(seller.sales, data.currency)}</span>
+                      <span>Cuota: {formatGoalCurrency(seller.projection, data.currency)}</span>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
           </>

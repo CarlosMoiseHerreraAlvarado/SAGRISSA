@@ -93,8 +93,9 @@ export interface SellerGoalsSummary {
 }
 
 export function formatGoalCurrency(amount: number, currency: string = 'USD'): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
   const symbol = currency.toUpperCase() === 'GTQ' ? 'Q' : '$';
-  return `${symbol}${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${symbol}${safe.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 interface BackendDivisionResponse {
@@ -110,6 +111,7 @@ interface BackendDivisionResponse {
   current: number;
   target: number;
   unit?: string;
+  owner?: string;
 }
 
 interface BackendTeamResponse {
@@ -126,18 +128,22 @@ interface BackendTeamResponse {
 }
 
 export const goalsService = {
-  async getGoals(scope?: string): Promise<GoalItem[]> {
-    const query = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+  async getGoals(scope?: string, pais?: 'SV' | 'GT'): Promise<GoalItem[]> {
+    const params = new URLSearchParams();
+    if (scope) params.set('scope', scope);
+    if (pais) params.set('pais', pais);
+    const qs = params.toString();
+    const query = qs ? `?${qs}` : '';
     const response = await fetchApi<BackendDivisionResponse[] | { data: BackendDivisionResponse[] }>(`/goals${query}`);
     const items = Array.isArray(response) ? response : Array.isArray(response?.data) ? response.data : [];
-    
+
     return items.map(d => ({
       id: d.id,
       title: d.title || `${d.name} (${d.code})`,
       current: Number(d.current ?? d.sales ?? 0),
       target: Number(d.target ?? d.projection ?? 0),
-      unit: 'USD',
-      owner: 'División Comercial',
+      unit: pais === 'GT' ? 'GTQ' : (d.unit || 'USD'),
+      owner: d.owner || 'División Comercial',
       status: d.percentage >= 70 ? 'on_track' : 'needs_attention',
     }));
   },
@@ -166,7 +172,9 @@ export const goalsService = {
 
     const currency = pais === 'GT'
       ? 'GTQ'
-      : (rawDivisions[0]?.unit || 'USD');
+      : pais === 'SV'
+        ? 'USD'
+        : (rawDivisions[0]?.unit || 'USD');
 
     const divisions: DivisionGoal[] = rawDivisions.map(d => {
       const proj = Number(d.projection || d.target || 0);

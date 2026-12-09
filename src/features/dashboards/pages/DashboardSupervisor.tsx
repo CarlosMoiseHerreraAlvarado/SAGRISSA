@@ -1,30 +1,56 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, ChevronRight, Target, Users } from 'lucide-react';
+import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { StatCard } from '../../../core/ui/StatCard';
 import { ListCard } from '../../../core/ui/ListCard';
 import { Skeleton } from '../../../core/ui/Skeleton';
-import { goalsService, type GoalItem } from '../services/goals.service';
+import { formatGoalCurrency, goalsService, type GoalItem } from '../services/goals.service';
 import { getBusinessAnalytics, type BusinessAnalytics } from '../services/analytics.service';
 
 export default function DashboardSupervisor() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const rawCountry = (user?.country || user?.scope?.country || '').toUpperCase();
+  const countryCode: 'SV' | 'GT' =
+    rawCountry === 'GT' ||
+    rawCountry.includes('GUATEMALA') ||
+    (user?.id || '').toUpperCase().startsWith('GT') ||
+    (user?.scope?.sellerIds?.[0] || '').toUpperCase().startsWith('GT')
+      ? 'GT'
+      : 'SV';
+
   const [goals, setGoals] = useState<GoalItem[]>([]);
   const [analytics, setAnalytics] = useState<BusinessAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([goalsService.getGoals('supervisor'), getBusinessAnalytics()])
-      .then(([goalData, analyticsData]) => { setGoals(goalData); setAnalytics(analyticsData); })
-      .catch(caught => setError(caught instanceof Error ? caught.message : 'No fue posible cargar el dashboard de supervisor.'))
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    setLoading(true);
+    Promise.all([goalsService.getGoals('supervisor', countryCode), getBusinessAnalytics()])
+      .then(([goalData, analyticsData]) => {
+        if (!active) return;
+        setGoals(goalData);
+        setAnalytics(analyticsData);
+      })
+      .catch(caught => {
+        if (!active) return;
+        setError(caught instanceof Error ? caught.message : 'No fue posible cargar el dashboard de supervisor.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [countryCode]);
 
   const current = goals.reduce((sum, goal) => sum + goal.current, 0);
   const target = goals.reduce((sum, goal) => sum + goal.target, 0);
   const progress = target > 0 ? Math.round(current / target * 100) : 0;
+  const currency = goals[0]?.unit || (countryCode === 'GT' ? 'GTQ' : 'USD');
 
   return (
     <MobilePage>
@@ -37,7 +63,7 @@ export default function DashboardSupervisor() {
         {error && <p role="alert" className="rounded-2xl bg-red-50 dark:bg-red-950/60 p-4 text-sm font-semibold text-red-700 dark:text-red-300">{error}</p>}
         
         <div className="grid gap-4 md:grid-cols-3">
-          <StatCard title="Resultado actual" value={current ? `$${current.toLocaleString()}` : '—'} variant="primary" />
+          <StatCard title="Resultado actual" value={current ? formatGoalCurrency(current, currency) : '—'} variant="primary" />
           <StatCard title="Cumplimiento de metas" value={target ? `${progress}%` : '—'} icon={Target} onClick={() => navigate('/app/supervisor/metas')} variant="default" />
           <StatCard title="Regiones reportadas" value={analytics ? String(analytics.regionalSales.length) : '—'} icon={Users} onClick={() => navigate('/app/supervisor/equipo')} variant="default" />
         </div>
