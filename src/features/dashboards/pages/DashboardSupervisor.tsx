@@ -29,7 +29,7 @@ export default function DashboardSupervisor() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([goalsService.getGoals('supervisor', countryCode), getBusinessAnalytics()])
+    Promise.all([goalsService.getGoals('mensual', countryCode), getBusinessAnalytics()])
       .then(([goalData, analyticsData]) => {
         if (!active) return;
         setGoals(goalData);
@@ -63,9 +63,9 @@ export default function DashboardSupervisor() {
         {error && <p role="alert" className="rounded-2xl bg-red-50 dark:bg-red-950/60 p-4 text-sm font-semibold text-red-700 dark:text-red-300">{error}</p>}
         
         <div className="grid gap-4 md:grid-cols-3">
-          <StatCard title="Resultado actual" value={current ? formatGoalCurrency(current, currency) : '—'} variant="primary" />
-          <StatCard title="Cumplimiento de metas" value={target ? `${progress}%` : '—'} icon={Target} onClick={() => navigate('/app/supervisor/metas')} variant="default" />
-          <StatCard title="Regiones reportadas" value={analytics ? String(analytics.regionalSales.length) : '—'} icon={Users} onClick={() => navigate('/app/supervisor/equipo')} variant="default" />
+          <StatCard title="Resultado actual" value={loading ? '—' : formatGoalCurrency(current, currency)} variant="primary" />
+          <StatCard title="Cumplimiento de metas" value={loading ? '—' : `${progress}%`} icon={Target} onClick={() => navigate('/app/supervisor/metas')} variant="default" />
+          <StatCard title="Regiones reportadas" value={analytics ? String(analytics.regionalSales?.length ?? 0) : '—'} icon={Users} onClick={() => navigate('/app/supervisor/equipo')} variant="default" />
         </div>
         
         <section className="space-y-4">

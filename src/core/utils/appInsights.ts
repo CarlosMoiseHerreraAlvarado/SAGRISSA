@@ -5,8 +5,8 @@ const appInsights = connectionString ? new ApplicationInsights({
   config: {
     connectionString,
     enableAutoRouteTracking: true,
-    enableRequestHeaderTracking: true,
-    enableResponseHeaderTracking: true,
+    enableRequestHeaderTracking: false,
+    enableResponseHeaderTracking: false,
     enableAjaxErrorStatusText: true,
     enableAjaxPerfTracking: true,
   }

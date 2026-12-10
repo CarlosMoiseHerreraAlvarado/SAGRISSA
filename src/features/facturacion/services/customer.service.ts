@@ -38,8 +38,8 @@ export const customerService = {
   getCustomersList: async (): Promise<CustomerAccount[]> => {
     const ownerId = syncService.getCurrentOwnerId();
     try {
-      const response = await fetchApi<BackendCliente[] | PagedApiResponse<BackendCliente>>(`${API_ENDPOINTS.clientes}?pageNumber=1&pageSize=500`);
-      const data = Array.isArray(response) ? response : response.items ?? [];
+      const response = await fetchApi<BackendCliente[] | PagedApiResponse<BackendCliente> | null>(`${API_ENDPOINTS.clientes}?pageNumber=1&pageSize=500`);
+      const data = Array.isArray(response) ? response : response?.items ?? [];
       const mapped = data.map(mapCliente);
       if (mapped.length > 0) {
         await syncService.saveCustomersLocally(mapped, ownerId);

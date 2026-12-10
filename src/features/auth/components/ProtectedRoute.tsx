@@ -57,19 +57,33 @@ export const ProtectedRoute = ({ requiredClaims, requiredPermissions, allowedRol
     );
   }
 
-  // VALIDACIÓN POR CLAIMS
+  // VALIDACIÓN POR CLAIMS / PERMISOS (con protección contra bucle de redirección)
+  const fallbackRoute = DEFAULT_ROUTES[user.role] ?? '/app/config';
+  const renderForbiddenFallback = () => (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center p-6 text-center">
+      <div className="w-full max-w-md rounded-2xl border border-surface-border bg-white dark:bg-slate-900 p-8 shadow-sm">
+        <h2 className="text-lg font-black text-slate-800 dark:text-white">Acceso no autorizado</h2>
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          Tu perfil actual no cuenta con los permisos requeridos para ver esta sección.
+        </p>
+      </div>
+    </div>
+  );
+
   if (requiredPermissions && !hasPermission(user.permissions, requiredPermissions, 'every')) {
-    return <Navigate to={DEFAULT_ROUTES[user.role]} state={{ reason: 'forbidden' }} replace />;
+    if (location.pathname === fallbackRoute) return renderForbiddenFallback();
+    return <Navigate to={fallbackRoute} state={{ reason: 'forbidden' }} replace />;
   }
 
   if (requiredClaims && requiredClaims.length > 0) {
     const hasRequiredClaims = requiredClaims.some(claim => user.claims?.includes(claim));
     if (!hasRequiredClaims) {
-       return <Navigate to={DEFAULT_ROUTES[user.role]} replace />;
+      if (location.pathname === fallbackRoute) return renderForbiddenFallback();
+      return <Navigate to={fallbackRoute} replace />;
     }
   } else if (allowedRoles && !allowedRoles.includes(user.role)) {
-    // Fallback legacy (por rol)
-    return <Navigate to={DEFAULT_ROUTES[user.role]} replace />;
+    if (location.pathname === fallbackRoute) return renderForbiddenFallback();
+    return <Navigate to={fallbackRoute} replace />;
   }
 
   return <Outlet />;

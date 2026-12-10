@@ -30,9 +30,11 @@ export function getFacturaById(id: string): Promise<InvoiceDetail> {
   return fetchApi<InvoiceDetail>(`/invoices/${encodeURIComponent(id)}`);
 }
 
-export function getInvoices(codCliente?: string): Promise<InvoiceSummary[]> {
+export async function getInvoices(codCliente?: string): Promise<InvoiceSummary[]> {
   const query = codCliente ? `?codCliente=${encodeURIComponent(codCliente)}&pageSize=200` : '?pageSize=200';
-  return fetchApi<InvoiceSummary[]>(`/invoices${query}`);
+  const response = await fetchApi<InvoiceSummary[] | { items?: InvoiceSummary[] } | null>(`/invoices${query}`);
+  if (Array.isArray(response)) return response;
+  return Array.isArray(response?.items) ? response.items : [];
 }
 
 export const facturaService = { getFacturaById, getInvoices };

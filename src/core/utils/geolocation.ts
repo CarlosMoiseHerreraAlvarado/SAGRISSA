@@ -5,7 +5,7 @@ export interface GeoLocation {
   timestamp: number;
 }
 
-export const getGeoLocation = (): Promise<GeoLocation> => {
+export const getGeoLocation = (timeoutMs = 3000): Promise<GeoLocation> => {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
       reject(new Error('Geolocalización no soportada por este navegador.'));
@@ -37,9 +37,9 @@ export const getGeoLocation = (): Promise<GeoLocation> => {
         reject(new Error(message));
       },
       {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
+        enableHighAccuracy: false,
+        timeout: timeoutMs,
+        maximumAge: 60000,
       }
     );
   });

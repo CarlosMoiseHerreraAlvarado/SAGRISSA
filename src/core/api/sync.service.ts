@@ -4,6 +4,12 @@ import type { CustomerAccount, Product, Role } from '../../types';
 type JsonRecord = Record<string, unknown>;
 export type SyncResource = 'catalog' | 'orders' | 'collections';
 export type SyncStatus = 'pending' | 'failed';
+export const SYNC_QUEUE_UPDATED_EVENT = 'sagrissa:sync-updated';
+
+export interface CachedSnapshot<T> {
+  items: T[];
+  updatedAt: number;
+}
 
 export interface SyncTask {
   id: string;
@@ -29,8 +35,15 @@ interface QueueResult {
 
 const catalogStore = localforage.createInstance({ name: 'sagrissa_catalog' });
 const customerStore = localforage.createInstance({ name: 'sagrissa_customers' });
+const pendingInvoicesStore = localforage.createInstance({ name: 'sagrissa_pending_invoices' });
 const syncQueueStore = localforage.createInstance({ name: 'sagrissa_sync_queue' });
 const failedQueueStore = localforage.createInstance({ name: 'sagrissa_failed_queue' });
+
+function notifyQueueUpdated() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SYNC_QUEUE_UPDATED_EVENT));
+  }
+}
 
 function getActiveOwnerId(): string {
   if (typeof window === 'undefined') return 'anonymous';
@@ -105,6 +118,62 @@ export const syncService = {
     await customerStore.removeItem(`customers:${ownerId}`);
   },
 
+  savePendingInvoicesLocally: async <T>(
+    customerId: string,
+    items: T[],
+    ownerId = getActiveOwnerId(),
+    updatedAt = Date.now()
+  ): Promise<number> => {
+    const key = `pending:${ownerId}:${customerId.trim().toUpperCase()}`;
+    await pendingInvoicesStore.setItem<CachedSnapshot<T>>(key, { items, updatedAt });
+    return updatedAt;
+  },
+
+  getPendingInvoicesLocally: async <T>(
+    customerId: string,
+    ownerId = getActiveOwnerId()
+  ): Promise<CachedSnapshot<T> | null> => {
+    const key = `pending:${ownerId}:${customerId.trim().toUpperCase()}`;
+    const stored = await pendingInvoicesStore.getItem<CachedSnapshot<T>>(key);
+    if (!stored || !Array.isArray(stored.items) || typeof stored.updatedAt !== 'number') {
+      return null;
+    }
+    return stored;
+  },
+
+  getPendingInvoicesTimestamps: async (
+    ownerId = getActiveOwnerId()
+  ): Promise<Record<string, { count: number; updatedAt: number }>> => {
+    const prefix = `pending:${ownerId}:`;
+    const keys = await pendingInvoicesStore.keys();
+    const entries = await Promise.all(
+      keys
+        .filter(key => key.startsWith(prefix))
+        .map(async key => {
+          const customerId = key.slice(prefix.length);
+          const snap = await pendingInvoicesStore.getItem<CachedSnapshot<unknown>>(key);
+          return snap && Array.isArray(snap.items) && typeof snap.updatedAt === 'number'
+            ? ([customerId, { count: snap.items.length, updatedAt: snap.updatedAt }] as const)
+            : null;
+        })
+    );
+    const result: Record<string, { count: number; updatedAt: number }> = {};
+    for (const entry of entries) {
+      if (entry) result[entry[0]] = entry[1];
+    }
+    return result;
+  },
+
+  clearPendingInvoicesLocally: async (ownerId = getActiveOwnerId()) => {
+    const prefix = `pending:${ownerId}:`;
+    const keys = await pendingInvoicesStore.keys();
+    await Promise.all(
+      keys
+        .filter(key => key.startsWith(prefix))
+        .map(key => pendingInvoicesStore.removeItem(key))
+    );
+  },
+
   enqueueRequest: async (endpoint: string, options: RequestInit, ownerId = getActiveOwnerId()): Promise<SyncTask> => {
     const method = options.method?.toUpperCase();
     if (!method || !['POST', 'PUT', 'PATCH'].includes(method)) {
@@ -146,6 +215,7 @@ export const syncService = {
       status: 'pending',
     };
     await syncQueueStore.setItem('queue', [...compacted, task]);
+    notifyQueueUpdated();
     return task;
   },
 
@@ -157,12 +227,14 @@ export const syncService = {
 
   clearQueue: async (ownerId = getActiveOwnerId()) => {
     await writeOwnerQueue(syncQueueStore, ownerId, []);
+    notifyQueueUpdated();
   },
 
   discardFailed: async (taskId?: string, ownerId = getActiveOwnerId()) => {
     const failed = await readStoredQueue(failedQueueStore);
     const remaining = failed.filter(task => (task.ownerId || 'anonymous') !== ownerId || (taskId && task.id !== taskId));
     await failedQueueStore.setItem('queue', remaining);
+    notifyQueueUpdated();
   },
 
   retryFailed: async (taskId?: string, ownerId = getActiveOwnerId()) => {
@@ -173,6 +245,7 @@ export const syncService = {
     const restored = retryable.map(task => ({ ...task, attempts: 0, status: 'pending' as const, lastError: undefined, lastStatus: undefined }));
     await syncQueueStore.setItem('queue', [...pending, ...restored]);
     await failedQueueStore.setItem('queue', remainingFailed);
+    notifyQueueUpdated();
   },
 
   processQueue: async (apiCallback: (endpoint: string, options: RequestInit) => Promise<unknown>, ownerId = getActiveOwnerId()): Promise<QueueResult> => {
@@ -186,12 +259,31 @@ export const syncService = {
     for (let index = 0; index < queue.length; index += 1) {
       const task = queue[index];
       try {
-        await apiCallback(task.endpoint, { method: task.method, body: JSON.stringify(task.payload) });
+        const res = await apiCallback(task.endpoint, {
+          method: task.method,
+          headers: { 'X-Sync-Replay': '1' },
+          body: JSON.stringify(task.payload),
+        });
+        // Defensa en profundidad: si el callback devolvió encolado offline en vez de enviar al servidor, conservar en cola.
+        if (res && typeof res === 'object' && '_offlineQueued' in res && (res as { _offlineQueued?: boolean })._offlineQueued) {
+          remaining.push(...queue.slice(index));
+          break;
+        }
         processed += 1;
       } catch (caught) {
         const status = typeof caught === 'object' && caught !== null && 'status' in caught && typeof caught.status === 'number'
           ? caught.status
           : undefined;
+        if (status === 401) {
+          authExpired = true;
+          remaining.push(...queue.slice(index));
+          break;
+        }
+        // Si cayó la red o hubo rate limit (429), conservar pendiente sin quemar reintentos.
+        if (!navigator.onLine || status === 429) {
+          remaining.push(...queue.slice(index));
+          break;
+        }
         const nextTask: SyncTask = {
           ...task,
           attempts: task.attempts + 1,
@@ -199,12 +291,8 @@ export const syncService = {
           lastError: caught instanceof Error ? caught.message : 'Error desconocido',
           lastStatus: status,
         };
-        if (status === 401) {
-          authExpired = true;
-          remaining.push(...queue.slice(index));
-          break;
-        }
-        if (status === 409 || nextTask.attempts >= 3) {
+        const isPermanentClientError = status === 400 || status === 403 || status === 404 || status === 409 || status === 422;
+        if (isPermanentClientError || nextTask.attempts >= 3) {
           failedOwner.push({ ...nextTask, status: 'failed' });
         } else {
           remaining.push(nextTask);
@@ -215,6 +303,7 @@ export const syncService = {
     await writeOwnerQueue(syncQueueStore, ownerId, remaining);
     const otherFailed = failedAll.filter(task => (task.ownerId || 'anonymous') !== ownerId);
     await failedQueueStore.setItem('queue', [...otherFailed, ...failedOwner]);
+    notifyQueueUpdated();
     return { processed, pending: remaining.length, failed: failedOwner.length, authExpired };
   },
 };

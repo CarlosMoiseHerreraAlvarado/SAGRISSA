@@ -63,15 +63,16 @@ export default function DirectorAnalyticsPage() {
     return () => { mounted = false; };
   }, []);
 
-  const handleExport = async (type: 'PDF' | 'XLSX') => {
+  const handleExport = async (reportId: 'orders' | 'invoices') => {
     setIsExporting(true);
+    setError('');
     try {
       await reportsService.downloadReport({
-        id: 'analytics-export',
-        title: 'Reporte_Direccion_Ejecutiva',
-        type,
-        size: type === 'PDF' ? '1.5MB' : '110KB',
-        date: new Date().toLocaleDateString(),
+        id: reportId,
+        title: reportId === 'orders' ? 'Listado_Pedidos_SAGRISA' : 'Listado_Facturas_SAGRISA',
+        type: 'CSV',
+        size: 'CSV',
+        date: new Date().toISOString().split('T')[0],
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'No fue posible exportar el reporte.');
@@ -131,20 +132,21 @@ export default function DirectorAnalyticsPage() {
         <div className="flex items-center gap-2 self-end sm:self-auto">
           <button 
             type="button"
-            onClick={() => handleExport('PDF')}
+            onClick={() => handleExport('orders')}
             disabled={isExporting}
-            className="p-2.5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-500 dark:text-slate-300 rounded-2xl hover:text-brand-blue hover:bg-brand-blue/5 transition-all shadow-sm disabled:opacity-50"
-            title="Exportar PDF"
+            className="px-3 py-2.5 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-600 dark:text-slate-300 rounded-2xl text-[11px] font-black uppercase tracking-wider hover:text-brand-blue hover:bg-brand-blue/5 transition-all shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+            title="Descargar pedidos en CSV"
           >
-            {isExporting ? <Loader2 size={18} className="animate-spin text-brand-blue" /> : <FileDown size={18} />}
+            {isExporting ? <Loader2 size={16} className="animate-spin text-brand-blue" /> : <FileDown size={16} />}
+            <span className="hidden sm:inline">Pedidos CSV</span>
           </button>
           <button 
             type="button"
-            onClick={() => handleExport('XLSX')}
+            onClick={() => handleExport('invoices')}
             disabled={isExporting}
             className="px-4 py-2.5 bg-brand-blue text-white rounded-2xl text-[11px] font-black uppercase tracking-widest hover:bg-brand-blue/90 shadow-md shadow-brand-blue/20 transition-all disabled:opacity-50"
           >
-            {isExporting ? 'Procesando...' : 'Descargar Excel'}
+            {isExporting ? 'Procesando...' : 'Facturas CSV'}
           </button>
         </div>
       </header>
@@ -400,7 +402,7 @@ export default function DirectorAnalyticsPage() {
                 <div key={item.className} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold text-ink dark:text-white flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-brand-blue" style={{ opacity: 1 - idx * 0.15 }} />
+                      <span className="w-2.5 h-2.5 rounded-full bg-brand-blue" style={{ opacity: Math.max(0.25, 1 - idx * 0.12) }} />
                       {item.className}
                     </span>
                     <div className="flex items-center gap-3">
@@ -411,7 +413,7 @@ export default function DirectorAnalyticsPage() {
                   <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div 
                       className="h-full bg-brand-blue rounded-full transition-all"
-                      style={{ width: `${item.percentage}%`, opacity: 1 - idx * 0.15 }}
+                      style={{ width: `${item.percentage}%`, opacity: Math.max(0.25, 1 - idx * 0.12) }}
                     />
                   </div>
                 </div>
@@ -470,8 +472,8 @@ export default function DirectorAnalyticsPage() {
                   <div className="flex items-center justify-between text-xs">
                     <strong className="font-black text-ink dark:text-white">{b.name}</strong>
                     <div className="flex items-center gap-2">
-                      <span className="text-slate-400">Meta: {fmtMoney(b.budget, b.name.includes('GTQ') ? 'GTQ' : 'USD')}</span>
-                      <span className="font-black text-emerald-600">Ventas: {fmtMoney(b.actual, b.name.includes('GTQ') ? 'GTQ' : 'USD')}</span>
+                      <span className="text-slate-400">Meta: {fmtMoney(b.budget, /GTQ|GUAT|\bGT\b/i.test(b.name) ? 'GTQ' : 'USD')}</span>
+                      <span className="font-black text-emerald-600">Ventas: {fmtMoney(b.actual, /GTQ|GUAT|\bGT\b/i.test(b.name) ? 'GTQ' : 'USD')}</span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/10 text-emerald-600">
                         {b.percentage}%
                       </span>

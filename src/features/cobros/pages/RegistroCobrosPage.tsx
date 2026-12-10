@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Building2,
   CheckCircle2,
+  Clock,
   CreditCard,
   Landmark,
   Loader2,
@@ -14,7 +16,8 @@ import {
   Trash2,
   Upload,
   User,
-  Wallet
+  Wallet,
+  WifiOff
 } from 'lucide-react';
 import SignatureCanvas from 'react-signature-canvas';
 import { useNavigate } from 'react-router-dom';
@@ -22,6 +25,7 @@ import { customerService } from '../../facturacion/services/customer.service';
 import { Card } from '../../../core/ui/Card';
 import { cobrosService, type PendingInvoice } from '../services/cobros.service';
 import type { CustomerAccount } from '../../../types';
+import { getCurrencyNamePlural, getCurrencySymbol } from '../../../core/utils/currency';
 
 type MetodoCobro = 'efectivo' | 'transferencia' | 'cheque' | 'tarjeta';
 
@@ -102,6 +106,9 @@ export default function RegistroCobrosPage() {
   const [customers, setCustomers] = useState<CustomerAccount[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [invoices, setInvoices] = useState<PendingInvoice[]>([]);
+  const [invoicesMeta, setInvoicesMeta] = useState<{ fromCache: boolean; updatedAt: number } | null>(null);
+  const [cachedSummary, setCachedSummary] = useState<Record<string, { count: number; updatedAt: number }>>({});
+  const [queuedOfflineReceipt, setQueuedOfflineReceipt] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerAccount | null>(null);
@@ -139,7 +146,20 @@ export default function RegistroCobrosPage() {
       .getCustomersList()
       .then(setCustomers)
       .catch(() => setError('No fue posible cargar los clientes asignados.'));
+    cobrosService
+      .getCachedPendingInvoicesSummary()
+      .then(setCachedSummary)
+      .catch(() => {});
   }, []);
+
+  const formatUpdatedAt = (timestamp: number) =>
+    new Date(timestamp).toLocaleString('es-SV', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
 
   const selectCustomer = async (customer: CustomerAccount) => {
     setLoading(true);
@@ -149,8 +169,14 @@ export default function RegistroCobrosPage() {
       setReceiptDraftId(crypto.randomUUID());
       setAssignedCorrelative('');
       setAssignedMontoLetras('');
-      const pending = await cobrosService.getPendingInvoices(customer.customerId);
+      setQueuedOfflineReceipt(false);
+      const { items: pending, fromCache, updatedAt } = await cobrosService.getPendingInvoicesWithMeta(customer.customerId);
       setInvoices(pending);
+      setInvoicesMeta({ fromCache, updatedAt });
+      setCachedSummary(prev => ({
+        ...prev,
+        [customer.customerId.trim().toUpperCase()]: { count: pending.length, updatedAt },
+      }));
 
       // Si hay al menos una factura, preseleccionar la primera con su saldo completo
       if (pending.length > 0) {
@@ -216,7 +242,12 @@ export default function RegistroCobrosPage() {
 
   const continueToPaymentStep = () => {
     if (selectedInvoiceTrajectories.length === 0 || totalToCollect <= 0) {
-      setError('Seleccione al menos una factura e ingrese un monto a abonar mayor a $0.00.');
+      setError(`Seleccione al menos una factura e ingrese un monto a abonar mayor a ${currencySymbol}0.00.`);
+      return;
+    }
+    const overAllocated = selectedInvoiceTrajectories.find(t => t.montoAbonado > t.saldoInicial + 0.001);
+    if (overAllocated) {
+      setError(`El abono de la factura ${overAllocated.invoice.number} no puede superar su saldo (${currencySymbol}${overAllocated.saldoInicial.toFixed(2)}).`);
       return;
     }
     setError('');
@@ -257,9 +288,12 @@ export default function RegistroCobrosPage() {
     }));
   };
 
+  const currencySymbol = getCurrencySymbol(selectedCustomer?.customerId);
+  const currencyNamePlural = getCurrencyNamePlural(selectedCustomer?.customerId);
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selectedCustomer || selectedInvoiceTrajectories.length === 0) return;
+    if (loading || !selectedCustomer || selectedInvoiceTrajectories.length === 0) return;
 
     // Si el vendedor no presionó "+ Agregar medio de pago", usamos el pago en pantalla directamente
     const effectivePayments: PaymentLine[] =
@@ -279,7 +313,7 @@ export default function RegistroCobrosPage() {
     const sumPayments = Number(effectivePayments.reduce((acc, p) => acc + p.amount, 0).toFixed(2));
     const targetTotal = Number(totalToCollect.toFixed(2));
     if (Math.abs(sumPayments - targetTotal) > 0.02) {
-      setError(`La suma de los medios de pago ($${sumPayments.toFixed(2)}) debe coincidir con el total a abonar ($${targetTotal.toFixed(2)}).`);
+      setError(`La suma de los medios de pago (${currencySymbol}${sumPayments.toFixed(2)}) debe coincidir con el total a abonar (${currencySymbol}${targetTotal.toFixed(2)}).`);
       return;
     }
 
@@ -342,8 +376,12 @@ export default function RegistroCobrosPage() {
 
       setAssignedCorrelative(created.correlativo || (created.queuedOffline ? 'PENDIENTE-SYNC' : 'ASIGNADO'));
       setAssignedMontoLetras(created.montoLetras || '');
+      setQueuedOfflineReceipt(Boolean(created.queuedOffline));
       if (paymentLines.length === 0) {
         setPaymentLines(effectivePayments);
+      }
+      if (created.queuedOffline) {
+        void cobrosService.getCachedPendingInvoicesSummary().then(setCachedSummary).catch(() => {});
       }
       setStep(4);
     } catch (caught) {
@@ -391,7 +429,7 @@ export default function RegistroCobrosPage() {
             role="alert"
             className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-4 py-3 text-sm font-semibold text-amber-900 dark:text-amber-300"
           >
-            <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+            <AlertCircle size={18} className="mt-0.5 shrink-0" />
             {error}
           </div>
         )}
@@ -413,29 +451,39 @@ export default function RegistroCobrosPage() {
               />
             </div>
             <div className="grid gap-3">
-              {filteredCustomers.map(customer => (
-                <button
-                  key={customer.customerId}
-                  type="button"
-                  onClick={() => void selectCustomer(customer)}
-                  className="flex min-h-20 items-center justify-between rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-left shadow-sm hover:border-brand-blue/40 transition-all"
-                >
-                  <span className="flex items-center gap-4">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 dark:bg-slate-800 text-[#00A9F4]">
-                      <User size={20} />
+              {filteredCustomers.map(customer => {
+                const customerCurrency = getCurrencySymbol(customer.customerId);
+                const cached = cachedSummary[customer.customerId.trim().toUpperCase()];
+                return (
+                  <button
+                    key={customer.customerId}
+                    type="button"
+                    onClick={() => void selectCustomer(customer)}
+                    className="flex min-h-20 items-center justify-between rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-left shadow-sm hover:border-brand-blue/40 transition-all"
+                  >
+                    <span className="flex items-center gap-4 min-w-0">
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-50 dark:bg-slate-800 text-[#00A9F4]">
+                        <User size={20} />
+                      </span>
+                      <span className="min-w-0">
+                        <strong className="block truncate text-sm font-black text-slate-800 dark:text-white">
+                          {customer.name}
+                        </strong>
+                        <small className="block text-xs font-bold text-[#00A9F4] uppercase">
+                          {customer.customerId} · Deuda Total: {customerCurrency}{customer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        </small>
+                        {cached && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            <Clock size={11} aria-hidden="true" />
+                            Disponible offline ({cached.count} fact.) · act. {formatUpdatedAt(cached.updatedAt)}
+                          </span>
+                        )}
+                      </span>
                     </span>
-                    <span>
-                      <strong className="block text-sm font-black text-slate-800 dark:text-white">
-                        {customer.name}
-                      </strong>
-                      <small className="text-xs font-bold text-[#00A9F4] uppercase">
-                        {customer.customerId} · Deuda Total: ${customer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                      </small>
-                    </span>
-                  </span>
-                  <ArrowLeft size={18} className="rotate-180 text-slate-400" />
-                </button>
-              ))}
+                    <ArrowLeft size={18} className="shrink-0 rotate-180 text-slate-400" />
+                  </button>
+                );
+              })}
             </div>
             {loading && <Loader2 className="mx-auto mt-6 animate-spin text-brand-blue" />}
           </section>
@@ -458,10 +506,32 @@ export default function RegistroCobrosPage() {
                   Total a Abonar ({selectedInvoiceTrajectories.length} facturas)
                 </span>
                 <strong className="text-xl font-black text-[#00A9F4]">
-                  ${totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {currencySymbol}{totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </strong>
               </div>
             </div>
+
+            {invoicesMeta && (
+              <div
+                role="status"
+                className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold ${
+                  invoicesMeta.fromCache
+                    ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {invoicesMeta.fromCache ? (
+                  <WifiOff size={16} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                ) : (
+                  <Clock size={16} className="mt-0.5 shrink-0 text-[#00A9F4]" aria-hidden="true" />
+                )}
+                <span>
+                  {invoicesMeta.fromCache
+                    ? `Facturas cargadas desde copia local (actualizadas el ${formatUpdatedAt(invoicesMeta.updatedAt)}). Puede registrar el cobro en cola offline; el saldo final se validará con SAGRISA al sincronizar.`
+                    : `Facturas actualizadas el ${formatUpdatedAt(invoicesMeta.updatedAt)} y guardadas localmente para cobro offline.`}
+                </span>
+              </div>
+            )}
 
             <div className="overflow-hidden rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
               <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -477,7 +547,7 @@ export default function RegistroCobrosPage() {
                       <th scope="col" className="px-4 py-3">Nº Factura</th>
                       <th scope="col" className="px-4 py-3">Fecha</th>
                       <th scope="col" className="px-4 py-3 text-right">Saldo Inicial</th>
-                      <th scope="col" className="px-4 py-3 text-right">Monto a Abonar ($)</th>
+                      <th scope="col" className="px-4 py-3 text-right">Monto a Abonar ({currencySymbol})</th>
                       <th scope="col" className="px-4 py-3 text-right">Saldo Final</th>
                     </tr>
                   </thead>
@@ -514,7 +584,7 @@ export default function RegistroCobrosPage() {
                               {invoice.date}
                             </td>
                             <td className="px-4 py-3 text-right font-bold text-red-600 dark:text-red-400">
-                              ${invoice.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                              {currencySymbol}{invoice.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                             </td>
                             <td className="px-4 py-3 text-right">
                               <input
@@ -529,7 +599,7 @@ export default function RegistroCobrosPage() {
                               />
                             </td>
                             <td className="px-4 py-3 text-right font-black text-emerald-600 dark:text-emerald-400">
-                              ${saldoFinal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                              {currencySymbol}{saldoFinal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                             </td>
                           </tr>
                         );
@@ -546,23 +616,34 @@ export default function RegistroCobrosPage() {
               disabled={selectedInvoiceTrajectories.length === 0 || totalToCollect <= 0}
               className="w-full py-4 rounded-2xl bg-[#00A9F4] text-white font-black text-xs uppercase tracking-widest shadow-lg disabled:opacity-40 hover:opacity-95 transition-all"
             >
-              Continuar a Métodos de Pago y Firmas (${totalToCollect.toFixed(2)})
+              Continuar a Métodos de Pago y Firmas ({currencySymbol}{totalToCollect.toFixed(2)})
             </button>
           </section>
         )}
 
         {/* PASO 3: TIPOS DE PAGO (EFECTIVO, TARJETA, CHEQUE, TRANSFERENCIA), CORREO Y FIRMAS */}
         {step === 3 && (
-          <form onSubmit={submit} className="space-y-6">
+          <form onSubmit={submit} noValidate className="space-y-6">
             <Card padding="lg">
               {/* Resumen de Trayectoria de Facturas a Abonar */}
+              {invoicesMeta?.fromCache && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-center gap-2 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3.5 py-2.5 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                >
+                  <WifiOff size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>
+                    Cobro en modo offline (saldos guardados el {formatUpdatedAt(invoicesMeta.updatedAt)}). Quedará en cola hasta recuperar conexión.
+                  </span>
+                </div>
+              )}
               <div className="mb-6 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-4 border border-slate-200/70 dark:border-slate-700">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-[#00A9F4]">
                     Recibo ({displayCorrelative}) · Facturas Asociadas ({selectedInvoiceTrajectories.length})
                   </span>
                   <strong className="text-base font-black text-slate-800 dark:text-white">
-                    Total Recibo: ${totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    Total Recibo: {currencySymbol}{totalToCollect.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                   </strong>
                 </div>
                 <div className="divide-y divide-slate-200/60 dark:divide-slate-700 text-xs">
@@ -570,9 +651,9 @@ export default function RegistroCobrosPage() {
                     <div key={t.invoice.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-black text-slate-800 dark:text-white">{t.invoice.number}</span>
                       <span className="text-slate-500 dark:text-slate-300">
-                        Saldo Inicial: <strong>${t.saldoInicial.toFixed(2)}</strong> ➔ Abono:{' '}
-                        <strong className="text-[#00A9F4]">${t.montoAbonado.toFixed(2)}</strong> ➔ Saldo Final:{' '}
-                        <strong className="text-emerald-600 dark:text-emerald-400">${t.saldoFinal.toFixed(2)}</strong>
+                        Saldo Inicial: <strong>{currencySymbol}{t.saldoInicial.toFixed(2)}</strong> ➔ Abono:{' '}
+                        <strong className="text-[#00A9F4]">{currencySymbol}{t.montoAbonado.toFixed(2)}</strong> ➔ Saldo Final:{' '}
+                        <strong className="text-emerald-600 dark:text-emerald-400">{currencySymbol}{t.saldoFinal.toFixed(2)}</strong>
                       </span>
                     </div>
                   ))}
@@ -613,9 +694,9 @@ export default function RegistroCobrosPage() {
               {/* Campos dinámicos según Tipo de Pago */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                 <label className="block text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                  Monto del Pago ($)
+                  Monto del Pago ({currencySymbol})
                   <input
-                    min="0.01"
+                    min={paymentLines.length > 0 ? '0' : '0.01'}
                     step="0.01"
                     type="number"
                     value={draftPayment.amount}
@@ -697,7 +778,7 @@ export default function RegistroCobrosPage() {
                           </td>
                           <td className="px-3 py-2 text-slate-500">{line.reference}</td>
                           <td className="px-3 py-2 text-right font-black text-slate-800 dark:text-white">
-                            ${line.amount.toFixed(2)}
+                            {currencySymbol}{line.amount.toFixed(2)}
                           </td>
                           <td className="px-3 py-2 text-center">
                             <button
@@ -718,7 +799,7 @@ export default function RegistroCobrosPage() {
                           Total Desglosado:
                         </td>
                         <td className="px-3 py-2 text-right text-[#00A9F4]">
-                          ${totalPaymentLines.toFixed(2)}
+                          {currencySymbol}{totalPaymentLines.toFixed(2)}
                         </td>
                         <td />
                       </tr>
@@ -769,8 +850,16 @@ export default function RegistroCobrosPage() {
                   className="sr-only"
                   onChange={event => {
                     const file = event.target.files?.[0] ?? null;
+                    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+                    if (file && !allowedTypes.includes(file.type)) {
+                      setError('Formato de comprobante no permitido. Use únicamente imágenes PNG, JPG o WEBP.');
+                      setReceiptFile(null);
+                      event.target.value = '';
+                      return;
+                    }
                     if (file && file.size > 5 * 1024 * 1024) {
                       setError('El comprobante adjunto no puede superar 5 MB.');
+                      setReceiptFile(null);
                       event.target.value = '';
                       return;
                     }
@@ -854,6 +943,18 @@ export default function RegistroCobrosPage() {
         {step === 4 && (
           <section className="space-y-6 animate-in zoom-in-95 duration-300">
             <Card padding="lg">
+              {queuedOfflineReceipt && (
+                <div
+                  role="status"
+                  className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-4 py-3 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                >
+                  <WifiOff size={16} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>
+                    Cobro guardado en cola offline. Se enviará automáticamente al recuperar conexión y permanecerá visible en la barra de <strong>Operaciones pendientes</strong> incluso si recarga la página.
+                  </span>
+                </div>
+              )}
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4 mb-5">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center">
@@ -868,7 +969,7 @@ export default function RegistroCobrosPage() {
                     </h2>
                     {assignedMontoLetras && (
                       <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-0.5">
-                        SON: {assignedMontoLetras} DÓLARES
+                        SON: {assignedMontoLetras} {currencyNamePlural}
                       </p>
                     )}
                   </div>
@@ -898,9 +999,9 @@ export default function RegistroCobrosPage() {
                     {selectedInvoiceTrajectories.map(t => (
                       <tr key={t.invoice.id}>
                         <td className="px-4 py-2.5 font-black text-slate-800 dark:text-white">{t.invoice.number}</td>
-                        <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">${t.saldoInicial.toFixed(2)}</td>
-                        <td className="px-4 py-2.5 text-right font-black text-[#00A9F4]">${t.montoAbonado.toFixed(2)}</td>
-                        <td className="px-4 py-2.5 text-right font-black text-emerald-600">${t.saldoFinal.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">{currencySymbol}{t.saldoInicial.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-[#00A9F4]">{currencySymbol}{t.montoAbonado.toFixed(2)}</td>
+                        <td className="px-4 py-2.5 text-right font-black text-emerald-600">{currencySymbol}{t.saldoFinal.toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -930,7 +1031,7 @@ export default function RegistroCobrosPage() {
                         </td>
                         <td className="px-4 py-2.5 text-slate-500">{line.reference}</td>
                         <td className="px-4 py-2.5 text-right font-black text-slate-800 dark:text-white">
-                          ${line.amount.toFixed(2)}
+                          {currencySymbol}{line.amount.toFixed(2)}
                         </td>
                       </tr>
                     ))}

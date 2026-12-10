@@ -37,8 +37,15 @@ export default function SupervisorEquipoPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    fetchApi<TeamMember[]>('/team')
-      .then(setTeam)
+    fetchApi<TeamMember[] | { data?: TeamMember[] } | null>('/team')
+      .then(res => {
+        const list = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+        setTeam(list.map(m => ({
+          ...m,
+          monthlySales: Number(m.monthlySales ?? 0) || 0,
+          performance: Number(m.performance ?? 0) || 0,
+        })));
+      })
       .catch(caught => setError(caught instanceof Error ? caught.message : 'No fue posible cargar el equipo.'))
       .finally(() => setLoading(false));
   }, []);

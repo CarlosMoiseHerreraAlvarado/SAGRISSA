@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { User, Mail, Smartphone, Bell, Moon, LogOut, Briefcase, CheckCircle2, Wifi, WifiOff, Globe } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { User, Mail, Bell, Moon, LogOut, Briefcase, CheckCircle2, Wifi, WifiOff, Globe, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { useTheme } from '../../../core/context/useTheme';
-import { syncService } from '../../../core/api/sync.service';
+import { syncService, type SyncTask } from '../../../core/api/sync.service';
+import { fetchApi } from '../../../core/api/api.config';
 import type { Role } from '../../../types';
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -22,8 +23,6 @@ const NOTIFICATION_SUBTITLE: Partial<Record<Role, string>> = {
   gerente: 'Aprobaciones y metas de división',
   director: 'Alertas ejecutivas y reportes',
 };
-
-const OFFLINE_ROLES: Role[] = ['vendedor', 'supervisor', 'promotor'];
 
 function getDocumentLabel(role?: Role, doc?: string): string {
   if (role === 'cliente') return 'Código Cliente';
@@ -50,25 +49,36 @@ function getSecondaryInfo(role?: Role, division?: string, department?: string, c
 export default function ProfilePage() {
   const { user, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
-  const [failedSyncCount, setFailedSyncCount] = useState<number>(0);
+  const [failedTasks, setFailedTasks] = useState<SyncTask[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
   const role = user?.role;
   const showNotifications = Boolean(role && role !== 'promotor');
-  const showOfflineSection = Boolean(role && OFFLINE_ROLES.includes(role));
+  const showOfflineSection = Boolean(user?.isOfflineCapable);
 
-  const [preferences, setPreferences] = useState(() => {
-    const defaults = { notifications: true, offlineSync: true };
-    const saved = localStorage.getItem('sagrissa_other_prefs');
-    if (!saved) return defaults;
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
     try {
-      return { ...defaults, ...(JSON.parse(saved) as Partial<typeof defaults>) };
+      const saved = localStorage.getItem('sagrissa_other_prefs');
+      if (!saved) return true;
+      const parsed = JSON.parse(saved) as { notifications?: boolean };
+      return parsed.notifications ?? true;
     } catch {
-      return defaults;
+      return true;
     }
   });
+
+  const refreshQueues = useCallback(async () => {
+    if (!showOfflineSection) return;
+    const [queue, failed] = await Promise.all([
+      syncService.getQueue().catch(() => []),
+      syncService.getFailedQueue().catch(() => []),
+    ]);
+    setPendingSyncCount(queue.length);
+    setFailedTasks(failed);
+  }, [showOfflineSection]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -82,54 +92,86 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    if (!showOfflineSection) return;
-    let active = true;
-    Promise.all([
-      syncService.getQueue().catch(() => []),
-      syncService.getFailedQueue().catch(() => []),
-    ]).then(([queue, failed]) => {
-      if (!active) return;
-      setPendingSyncCount(queue.length);
-      setFailedSyncCount(failed.length);
-    });
-    return () => {
-      active = false;
-    };
-  }, [showOfflineSection, isOnline]);
+    void refreshQueues();
+  }, [refreshQueues, isOnline]);
 
-  const showSavedFeedback = () => {
-    setSuccess(true);
-    setTimeout(() => setSuccess(false), 2000);
+  const showSavedFeedback = (msg = 'Preferencias Actualizadas') => {
+    setSuccess(msg);
+    window.setTimeout(() => setSuccess(null), 2500);
   };
 
-  const togglePreference = async (key: keyof typeof preferences) => {
-    const isActivating = !preferences[key];
-    const newPrefs = { ...preferences, [key]: isActivating };
-
-    if (key === 'notifications' && isActivating) {
+  const toggleNotifications = async () => {
+    let nextValue = !notificationsEnabled;
+    if (nextValue) {
       if ('Notification' in window) {
         const permission = await Notification.requestPermission();
         if (permission === 'granted') {
           new Notification('SAGRISA', {
             body: 'Notificaciones activadas correctamente.',
-            icon: '/icons/icon-192.svg',
+            icon: '/icons/icon-192.png',
           });
         } else {
-          newPrefs.notifications = false;
+          nextValue = false;
         }
       } else {
-        newPrefs.notifications = false;
+        nextValue = false;
       }
     }
-
-    setPreferences(newPrefs);
-    localStorage.setItem('sagrissa_other_prefs', JSON.stringify(newPrefs));
+    setNotificationsEnabled(nextValue);
+    try {
+      localStorage.setItem('sagrissa_other_prefs', JSON.stringify({ notifications: nextValue }));
+    } catch {
+      // ignore storage quota
+    }
     showSavedFeedback();
   };
 
   const handleDarkToggle = () => {
     toggleTheme();
     showSavedFeedback();
+  };
+
+  const handleManualSync = async () => {
+    if (!isOnline || syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncService.processQueue(fetchApi);
+      await refreshQueues();
+      showSavedFeedback(res.processed > 0 ? `${res.processed} registro(s) sincronizado(s)` : 'Cola revisada');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleRetryFailed = async (taskId?: string) => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await syncService.retryFailed(taskId);
+      if (navigator.onLine) {
+        await syncService.processQueue(fetchApi);
+      }
+      await refreshQueues();
+      showSavedFeedback('Reintento ejecutado');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDiscardFailed = async (taskId?: string) => {
+    await syncService.discardFailed(taskId);
+    await refreshQueues();
+    showSavedFeedback('Pendiente descartado');
+  };
+
+  const handleLogout = async () => {
+    if (showOfflineSection && (pendingSyncCount > 0 || failedTasks.length > 0)) {
+      const confirmed = window.confirm(
+        `Tienes ${pendingSyncCount + failedTasks.length} operación(es) local(es) sin sincronizar. Si cierras sesión permanecerán guardadas para este usuario hasta volver a iniciar sesión. ¿Deseas continuar?`
+      );
+      if (!confirmed) return;
+    }
+    logout();
   };
 
   const docLabel = getDocumentLabel(role, user?.dui);
@@ -190,7 +232,7 @@ export default function ProfilePage() {
         {/* Confirmación sutil */}
         {success && (
           <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest mx-auto">
-            <CheckCircle2 size={14} /> Preferencias Actualizadas
+            <CheckCircle2 size={14} /> {success}
           </div>
         )}
 
@@ -200,7 +242,6 @@ export default function ProfilePage() {
             Preferencias
           </h4>
           <div className="bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-[32px] overflow-hidden shadow-sm transition-colors divide-y divide-slate-100 dark:divide-slate-800">
-            {/* Modo Oscuro (todos los roles) */}
             <button
               type="button"
               onClick={handleDarkToggle}
@@ -220,15 +261,14 @@ export default function ProfilePage() {
               </div>
             </button>
 
-            {/* Notificaciones (oculto en Promotor) */}
             {showNotifications && (
               <button
                 type="button"
-                onClick={() => togglePreference('notifications')}
+                onClick={toggleNotifications}
                 className="w-full flex items-center justify-between p-5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
               >
                 <div className="flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${preferences.notifications ? 'bg-brand-blue/10 text-brand-blue' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${notificationsEnabled ? 'bg-brand-blue/10 text-brand-blue' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
                     <Bell size={20} />
                   </div>
                   <div className="text-left">
@@ -236,68 +276,85 @@ export default function ProfilePage() {
                     <p className="text-[11px] font-medium text-slate-400">{notifSubtitle}</p>
                   </div>
                 </div>
-                <div className={`w-10 h-5 rounded-full relative transition-colors ${preferences.notifications ? 'bg-brand-blue' : 'bg-slate-200 dark:bg-slate-700'}`}>
-                  <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${preferences.notifications ? 'left-6' : 'left-1'}`} />
-                </div>
-              </button>
-            )}
-
-            {/* Sincronización Offline (solo Vendedor, Supervisor y Promotor) */}
-            {showOfflineSection && (
-              <button
-                type="button"
-                onClick={() => togglePreference('offlineSync')}
-                className="w-full flex items-center justify-between p-5 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-              >
-                <div className="flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${preferences.offlineSync ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
-                    <Smartphone size={20} />
-                  </div>
-                  <div className="text-left">
-                    <p className="text-[14px] font-black text-slate-800 dark:text-white">Sincronización Offline</p>
-                    <p className="text-[11px] font-medium text-slate-400">
-                      {role === 'promotor' ? 'Caché local del catálogo' : 'Respaldo local cuando no hay señal'}
-                    </p>
-                  </div>
-                </div>
-                <div className={`w-10 h-5 rounded-full relative transition-colors ${preferences.offlineSync ? 'bg-emerald-500' : 'bg-slate-200 dark:bg-slate-700'}`}>
-                  <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${preferences.offlineSync ? 'left-6' : 'left-1'}`} />
+                <div className={`w-10 h-5 rounded-full relative transition-colors ${notificationsEnabled ? 'bg-brand-blue' : 'bg-slate-200 dark:bg-slate-700'}`}>
+                  <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${notificationsEnabled ? 'left-6' : 'left-1'}`} />
                 </div>
               </button>
             )}
           </div>
         </div>
 
-        {/* Estado real de conexión y cola offline (solo Vendedor, Supervisor y Promotor) */}
+        {/* Estado real de conexión y gestión móvil de cola offline (solo roles con operación offline) */}
         {showOfflineSection && (
           <div className="flex flex-col gap-3">
             <h4 className="text-[13px] font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider px-2">
-              Estado de Conexión
+              Estado de Conexión y Sincronización
             </h4>
-            <div className="bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-[32px] p-5 shadow-sm flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isOnline ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400' : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'}`}>
-                  {isOnline ? <Wifi size={20} /> : <WifiOff size={20} />}
-                </div>
-                <div>
-                  <p className="text-sm font-black text-slate-800 dark:text-white">
-                    {isOnline ? 'En línea' : 'Sin conexión'}
-                  </p>
-                  <p className="text-[11px] font-medium text-slate-400">
-                    {role === 'promotor'
-                      ? 'Catálogo disponible para consulta'
-                      : failedSyncCount > 0
-                        ? `${failedSyncCount} pendiente(s) con error de envío`
+            <div className="bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-[32px] p-5 shadow-sm flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isOnline ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400' : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'}`}>
+                    {isOnline ? <Wifi size={20} /> : <WifiOff size={20} />}
+                  </div>
+                  <div>
+                    <p className="text-sm font-black text-slate-800 dark:text-white">
+                      {isOnline ? 'En línea' : 'Sin conexión'}
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-400">
+                      {failedTasks.length > 0
+                        ? `${failedTasks.length} pendiente(s) con error de envío`
                         : pendingSyncCount > 0
                           ? `${pendingSyncCount} registro(s) esperando sincronizar`
                           : 'Todo sincronizado'}
-                  </p>
+                    </p>
+                  </div>
                 </div>
-              </div>
-              {role !== 'promotor' && (
                 <span className={`px-3 py-1 rounded-full text-[11px] font-black ${pendingSyncCount > 0 ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
                   {pendingSyncCount} en cola
                 </span>
+              </div>
+
+              {pendingSyncCount > 0 && isOnline && (
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={handleManualSync}
+                  className="w-full py-2.5 rounded-xl bg-brand-blue text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} />
+                  {syncing ? 'Sincronizando…' : 'Sincronizar ahora'}
+                </button>
+              )}
+
+              {failedTasks.length > 0 && (
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex flex-col gap-2">
+                  {failedTasks.map((task) => (
+                    <div key={task.id} className="rounded-xl bg-red-50/70 dark:bg-red-950/30 border border-red-100 dark:border-red-900/40 p-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-black text-slate-800 dark:text-white uppercase">{task.resource}</span>
+                        <span className="text-[11px] font-bold text-red-600 dark:text-red-400">{task.lastStatus ? `HTTP ${task.lastStatus}` : 'Error'}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">{task.lastError || 'No se pudo enviar al servidor.'}</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={syncing || !isOnline}
+                          onClick={() => handleRetryFailed(task.id)}
+                          className="flex-1 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RotateCcw size={12} /> Reintentar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDiscardFailed(task.id)}
+                          className="flex-1 py-1.5 rounded-lg bg-red-600/10 text-[11px] font-bold text-red-600 dark:text-red-400 flex items-center justify-center gap-1.5"
+                        >
+                          <Trash2 size={12} /> Descartar
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -307,7 +364,7 @@ export default function ProfilePage() {
         <div className="flex flex-col gap-3">
           <button
             type="button"
-            onClick={logout}
+            onClick={handleLogout}
             className="w-full py-4 bg-red-50 dark:bg-red-950/40 border border-red-100 dark:border-red-900/50 text-red-600 dark:text-red-400 rounded-[28px] font-black text-[13px] uppercase tracking-widest flex items-center justify-center gap-3 hover:bg-red-600 hover:text-white transition-all shadow-sm mt-2"
           >
             <LogOut size={18} /> Cerrar Sesión

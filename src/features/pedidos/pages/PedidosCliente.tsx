@@ -72,10 +72,13 @@ export default function PedidosCliente({ embedded = false }: PedidosClienteProps
                 </div>
                 <div className="text-right">
                   <span className="block text-[10px] font-bold uppercase text-ink-muted">Artículos</span>
-                  <span className="text-sm font-bold text-ink">{order.items.length}</span>
+                  <span className="text-sm font-bold text-ink">{order.itemCount ?? order.items.length}</span>
                 </div>
               </div>
-              <ListCardFooter label="Total" value={`$${order.totalAmount.toLocaleString()}`} />
+              <ListCardFooter
+                label="Total"
+                value={`${(order.customerId || '').toUpperCase().startsWith('GT') ? 'Q' : '$'}${Number(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              />
             </ListCard>
           ))
         )}

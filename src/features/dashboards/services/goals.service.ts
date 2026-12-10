@@ -150,7 +150,7 @@ export const goalsService = {
 
   async getPeriodGoalData(
     periodType: 'mensual' | 'trimestral' | 'anual',
-    periodValue: string = 'Noviembre',
+    periodValue: string = new Date().toLocaleDateString('es-SV', { month: 'long' }),
     vendedor?: string,
     pais?: 'SV' | 'GT'
   ): Promise<PeriodGoalData> {
@@ -236,7 +236,34 @@ export const goalsService = {
     if (valor) params.set('valor', valor);
     if (vendedor) params.set('vendedor', vendedor);
     if (year) params.set('year', String(year));
-    const response = await fetchApi<SellerGoalsSummary | { data: SellerGoalsSummary }>(`/goals/resumen?${params.toString()}`);
-    return 'data' in response && response.data ? response.data : (response as SellerGoalsSummary);
+    const response = await fetchApi<SellerGoalsSummary | { data?: SellerGoalsSummary } | null>(`/goals/resumen?${params.toString()}`);
+    const resolved = response && typeof response === 'object' && 'data' in response && response.data
+      ? response.data
+      : (response as SellerGoalsSummary | null);
+
+    if (!resolved || typeof resolved !== 'object') {
+      const nowMonth = new Date().getMonth() + 1;
+      return {
+        periodType: periodo,
+        periodLabel: valor || '',
+        year: year ?? new Date().getFullYear(),
+        monthStart: nowMonth,
+        monthEnd: nowMonth,
+        currency: 'USD',
+        sellerCode: vendedor || '',
+        sales: { achieved: 0, budget: 0, pending: 0, percentage: 0 },
+        collections: { achieved: 0, budget: 0, hasBudget: false, pending: 0, percentage: 0 },
+        divisions: [],
+        months: [],
+      };
+    }
+
+    return {
+      ...resolved,
+      sales: resolved.sales ?? { achieved: 0, budget: 0, pending: 0, percentage: 0 },
+      collections: resolved.collections ?? { achieved: 0, budget: 0, hasBudget: false, pending: 0, percentage: 0 },
+      divisions: Array.isArray(resolved.divisions) ? resolved.divisions : [],
+      months: Array.isArray(resolved.months) ? resolved.months : [],
+    };
   },
 };

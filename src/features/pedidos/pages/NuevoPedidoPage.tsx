@@ -30,6 +30,7 @@ import { orderService } from '../services/order.service';
 import type { CustomerAccount, Product, OrderItem, OrderStatus } from '../../../types';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { getGeoLocation } from '../../../core/utils/geolocation';
+import { formatMoney, getCurrencySymbol } from '../../../core/utils/currency';
 
 type Step = 'cliente' | 'productos' | 'entrega' | 'resumen' | 'success';
 
@@ -39,47 +40,14 @@ interface CartEntry {
   customPrice: number;
 }
 
-interface PreloadedAddress {
-  code: string;
-  dir1: string;
-  dir2: string;
-  dir3: string;
-  formatted: string;
-}
-
-function buildCustomerAddresses(customer: CustomerAccount | null): PreloadedAddress[] {
-  if (!customer) return [];
-  const isGT = customer.customerId.toUpperCase().startsWith('GT');
-  const city = isGT ? 'CIUDAD DE GUATEMALA' : 'SAN SALVADOR';
-  const zone1 = isGT ? '1A. AVENIDA 2-36 ZONA 5' : 'COL. ESCALON CALLE PRINCIPAL #14';
-  const zone2 = isGT ? 'FRAIJANES, GUATEMALA' : 'BODEGA CENTRAL, KM 11.5';
-  const zone3 = isGT ? 'BODEGA REGIONAL SUR, ESCUINTLA' : 'SUCURSAL MERLIOT, CALLE TAMANIQUE';
-
-  const raw: Omit<PreloadedAddress, 'formatted'>[] = [
-    {
-      code: 'PRINCIPAL',
-      dir1: zone1,
-      dir2: customer.name.slice(0, 32).toUpperCase(),
-      dir3: city
-    },
-    {
-      code: 'DESPACHO',
-      dir1: zone2,
-      dir2: 'RECEPCION DE MERCADERIA',
-      dir3: city
-    },
-    {
-      code: 'SUCURSAL 02',
-      dir1: zone3,
-      dir2: 'PORTON #2 AREA DE DESCARGA',
-      dir3: city
-    }
-  ];
-
-  return raw.map(item => ({
-    ...item,
-    formatted: `${item.code} – ${item.dir1} – ${item.dir2} – ${item.dir3}`
-  }));
+function getCustomerRealAddress(customer: CustomerAccount | null): string {
+  if (!customer) return '';
+  const addr = (customer.address ?? '').trim();
+  const city = (customer.city ?? '').trim();
+  if (addr && city && !addr.toLowerCase().includes(city.toLowerCase())) {
+    return `${addr}, ${city}`;
+  }
+  return addr || city;
 }
 
 export default function NuevoPedidoPage() {
@@ -110,6 +78,9 @@ export default function NuevoPedidoPage() {
   const [replicatedAddress, setReplicatedAddress] = useState<string>('');
   const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
   const [createdOrderStatus, setCreatedOrderStatus] = useState<OrderStatus | null>(null);
+  const [orderDraftId, setOrderDraftId] = useState<string>(() => crypto.randomUUID());
+  const orderCountry = selectedCustomer?.customerId || user?.country;
+  const currencySymbol = getCurrencySymbol(orderCountry);
 
   // Cart & inline table state
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -134,23 +105,22 @@ export default function NuevoPedidoPage() {
     setVisibleProductLimit(40);
   }, [searchTerm]);
 
-  const customerAddresses = useMemo(() => {
-    const base = buildCustomerAddresses(selectedCustomer);
-    const trimmed = replicatedAddress.trim();
-    if (trimmed && !base.some(a => a.formatted.toLowerCase() === trimmed.toLowerCase())) {
-      return [
-        {
-          code: 'PREV',
-          dir1: trimmed,
-          dir2: 'DIRECCION DEL PEDIDO ANTERIOR',
-          dir3: selectedCustomer?.city || '',
-          formatted: trimmed
-        },
-        ...base
-      ];
-    }
-    return base;
+  const suggestedAddresses = useMemo(() => {
+    const list: string[] = [];
+    const pushUnique = (val?: string) => {
+      const t = (val ?? '').trim();
+      if (t && !list.some(x => x.toLowerCase() === t.toLowerCase())) list.push(t);
+    };
+    pushUnique(replicatedAddress);
+    pushUnique(getCustomerRealAddress(selectedCustomer));
+    return list;
   }, [selectedCustomer, replicatedAddress]);
+
+  // Regenerar UUID de idempotencia solo cuando cambia el cliente seleccionado (nunca en reintentos del mismo pedido)
+  useEffect(() => {
+    if (!selectedCustomer) return;
+    setOrderDraftId(crypto.randomUUID());
+  }, [selectedCustomer?.customerId]);
 
   // Load customer recent invoices only in Cliente step (avoids slow 20s invoice query during 1-click replication)
   useEffect(() => {
@@ -174,15 +144,15 @@ export default function NuevoPedidoPage() {
     return () => { active = false; };
   }, [selectedCustomer, step]);
 
-  // Preselect default address in combo if none selected yet
+  // Precargar dirección real del cliente si existe y aún está vacía
   useEffect(() => {
     if (!selectedCustomer) return;
-    const addrs = buildCustomerAddresses(selectedCustomer);
-    if (addrs.length > 0 && !deliveryData.address) {
+    const realAddr = getCustomerRealAddress(selectedCustomer);
+    if (realAddr && !deliveryData.address) {
       setDeliveryData(prev => ({
         ...prev,
-        addressCode: addrs[0].code,
-        address: addrs[0].formatted
+        addressCode: 'PRINCIPAL',
+        address: realAddr
       }));
     }
   }, [selectedCustomer, deliveryData.address]);
@@ -302,7 +272,7 @@ export default function NuevoPedidoPage() {
         .replace(/\[Replicado de pedido[^\]]*\]\s*/gi, '')
         .trim();
 
-      const addrFallback = cust ? buildCustomerAddresses(cust)[0]?.formatted || '' : '';
+      const addrFallback = getCustomerRealAddress(cust ?? null);
       const cleanDeliveryAddr = (orderData.deliveryAddress || '').trim() || addrFallback;
 
       setCustomers(resolvedCustomers);
@@ -482,7 +452,7 @@ export default function NuevoPedidoPage() {
   };
 
   const handleCreateOrder = async () => {
-    if (!selectedCustomer || cart.length === 0) return;
+    if (loading || !selectedCustomer || cart.length === 0) return;
     setLoading(true);
     setError('');
 
@@ -499,7 +469,7 @@ export default function NuevoPedidoPage() {
 
     const coords = { latitude: undefined as number | undefined, longitude: undefined as number | undefined };
     try {
-      const geo = await getGeoLocation();
+      const geo = await getGeoLocation(3000);
       coords.latitude = geo.latitude;
       coords.longitude = geo.longitude;
     } catch {
@@ -510,13 +480,14 @@ export default function NuevoPedidoPage() {
 
     try {
       const payload = {
+        id: orderDraftId,
         customerId: selectedCustomer.customerId,
         customerName: selectedCustomer.name,
         paymentTerm: selectedCustomer.paymentTerm || replicatedPaymentTerm || 'Contado',
         items,
         totalAmount: items.reduce((sum, i) => sum + i.totalPrice, 0),
         deliveryDate: deliveryData.date,
-        deliveryAddress: deliveryData.address,
+        deliveryAddress: deliveryData.address.trim(),
         observations: combinedObservations,
         latitude: coords.latitude,
         longitude: coords.longitude
@@ -528,9 +499,18 @@ export default function NuevoPedidoPage() {
       setCreatedOrderNumber(result.orderNumber || null);
       setCreatedOrderStatus(result.status ?? null);
       setQueuedOffline(Boolean(result.queuedOffline));
+      setOrderDraftId(crypto.randomUUID());
       setStep('success');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No fue posible guardar el pedido. Intente nuevamente.');
+      const status = typeof e === 'object' && e !== null && 'status' in e ? (e as { status?: number }).status : undefined;
+      if (status === 409) {
+        setError('Este pedido ya fue registrado anteriormente. Revisa el listado de pedidos para evitar duplicados.');
+      } else {
+        if (status === 400) {
+          void catalogService.getProducts().then(setProducts).catch(() => {});
+        }
+        setError(e instanceof Error ? e.message : 'No fue posible guardar el pedido. Intente nuevamente.');
+      }
     } finally {
       setLoading(false);
     }
@@ -606,18 +586,18 @@ export default function NuevoPedidoPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 p-3.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <CreditCard size={13} className="text-red-500" /> Total Deuda (TotalDeuda)
+                  <CreditCard size={13} className="text-red-500" /> Total Deuda
                 </span>
                 <p className="text-lg font-black text-red-600 dark:text-red-400 mt-1">
-                  ${selectedCustomer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatMoney(selectedCustomer.totalDebt, orderCountry)}
                 </p>
               </div>
               <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 p-3.5">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <CheckCircle2 size={13} className="text-emerald-500" /> Saldo Crédito (SaldoCredito)
+                  <CheckCircle2 size={13} className="text-emerald-500" /> Crédito Disponible
                 </span>
                 <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                  ${selectedCustomer.availableCredit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatMoney(selectedCustomer.availableCredit, orderCountry)}
                 </p>
               </div>
               <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 p-3.5">
@@ -625,7 +605,7 @@ export default function NuevoPedidoPage() {
                   <Receipt size={13} className="text-[#00A9F4]" /> Límite de Crédito
                 </span>
                 <p className="text-lg font-black text-slate-800 dark:text-white mt-1">
-                  ${(selectedCustomer.totalDebt + selectedCustomer.availableCredit).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {formatMoney(selectedCustomer.creditLimit || (selectedCustomer.totalDebt + selectedCustomer.availableCredit), orderCountry)}
                 </p>
               </div>
             </div>
@@ -634,7 +614,7 @@ export default function NuevoPedidoPage() {
             <div className="rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 p-3.5">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-300">
-                  Últimas Facturas Registradas (SAGListadoCobros)
+                  Últimas Facturas Pendientes
                 </span>
                 <span className="text-[10px] font-semibold text-slate-400">
                   Ordenadas por fecha reciente
@@ -1308,30 +1288,39 @@ export default function NuevoPedidoPage() {
             )}
           </div>
 
-          {/* Combo de Direcciones Precargadas: CodDireccion – Dir1 – Dir2 – Dir3 */}
+          {/* Dirección de Entrega real (editable, sin direcciones inventadas) */}
           <div className="flex flex-col gap-2">
             <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2 ml-2">
-              <MapPin size={14} /> Dirección de Entrega (CodDireccion – Dir1 – Dir2 – Dir3)
+              <MapPin size={14} /> Dirección de Entrega
             </label>
-            <select
-              aria-label="Seleccionar dirección de entrega"
+            <input
+              type="text"
+              aria-label="Dirección de entrega"
+              placeholder="Ingresa la dirección o referencia de entrega..."
               value={deliveryData.address}
-              onChange={e => {
-                const chosen = customerAddresses.find(a => a.formatted === e.target.value);
+              onChange={e =>
                 setDeliveryData({
                   ...deliveryData,
-                  addressCode: chosen?.code || 'PRINCIPAL',
+                  addressCode: 'PRINCIPAL',
                   address: e.target.value
-                });
-              }}
-              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-5 py-4 font-bold text-slate-700 dark:text-slate-100 focus:border-brand-blue outline-none shadow-sm cursor-pointer"
-            >
-              {customerAddresses.map(addr => (
-                <option key={addr.code} value={addr.formatted}>
-                  {addr.formatted}
-                </option>
-              ))}
-            </select>
+                })
+              }
+              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-5 py-4 font-bold text-slate-700 dark:text-slate-100 focus:border-brand-blue outline-none shadow-sm"
+            />
+            {suggestedAddresses.length > 0 && (
+              <div className="flex flex-wrap gap-2 px-1">
+                {suggestedAddresses.map(addr => (
+                  <button
+                    key={addr}
+                    type="button"
+                    onClick={() => setDeliveryData({ ...deliveryData, addressCode: 'PRINCIPAL', address: addr })}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:border-brand-blue hover:text-brand-blue transition-colors"
+                  >
+                    Usar: {addr}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Combo Tipo de Entrega: Vehículo Propio / Encomienda */}
@@ -1432,14 +1421,14 @@ export default function NuevoPedidoPage() {
             Total del Pedido (IVA incluido)
           </p>
           <p className="text-3xl sm:text-4xl font-black tracking-tight text-white mb-3">
-            ${totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {currencySymbol}{totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </p>
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <span className="inline-flex items-center rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200">
-              Sin IVA: ${subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              Sin IVA: {currencySymbol}{subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
             <span className="inline-flex items-center rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-[#00A9F4]">
-              IVA ({taxPctLabel}): ${ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              IVA ({taxPctLabel}): {currencySymbol}{ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
           <p className="text-xs text-slate-300 font-medium">

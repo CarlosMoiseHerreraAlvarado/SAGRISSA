@@ -3,7 +3,6 @@ import {
   ArrowLeft, 
   Filter, 
   PackageOpen, 
-  Plus, 
   Search,
   Warehouse,
   Layers,
@@ -18,7 +17,8 @@ import type { Product } from '../../../types';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { BottomSheet } from '../../../core/ui/BottomSheet';
 import { Skeleton } from '../../../core/ui/Skeleton';
-import { hasPermission } from '../../../core/auth/permissions';
+import { ErrorState } from '../../../core/ui/ErrorState';
+import { formatMoney } from '../../../core/utils/currency';
 
 interface CatalogoPageProps {
   readOnly?: boolean;
@@ -27,12 +27,6 @@ interface CatalogoPageProps {
 }
 
 const categories = ['Todos', 'Agrícola', 'Veterinaria', 'Industrial y Servicios', 'Proyectos', 'Talleres'];
-
-const warehouses = [
-  { id: 'central', name: 'Bodega Central' },
-  { id: 'oriental', name: 'Bodega Oriental' },
-  { id: 'occidental', name: 'Bodega Occidental' },
-];
 
 function ProductStatus({ product }: { product: Product }) {
   if (product.syncStatus === 'pending' || product.queuedOffline) {
@@ -53,13 +47,13 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const isGerente = user?.role === 'gerente';
   const isDirector = user?.role === 'director';
   const isPromotor = user?.role === 'promotor';
+  const effectiveHidePrices = hidePrices || isPromotor;
   const isExecutive = isGerente || isDirector;
   // Promotor es solo lectura, pero sí debe filtrar por bodega/existencia y ver lotes.
   // Cliente (readOnly, no promotor) mantiene el comportamiento sin filtros.
   const canFilterInventory = !isExecutive && (!readOnly || isPromotor);
   const canFilterWarehouse = !readOnly || isExecutive || isPromotor;
   const [selectedCountry, setSelectedCountry] = useState<'Todos' | 'SV' | 'GT'>('Todos');
-  const canWrite = !readOnly && hasPermission(user?.permissions, 'catalog.write');
   const ownerId = user?.id ?? 'anonymous';
   
   const [products, setProducts] = useState<Product[]>([]);
@@ -79,7 +73,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       const data = await catalogService.getProducts(cat);
       setProducts(data);
     } catch (caught) {
-      console.warn("Error al cargar catalogo:", caught);
+      setProducts([]);
+      setError(caught instanceof Error ? caught.message : 'No fue posible cargar el catálogo de productos.');
     } finally {
       setLoading(false);
     }
@@ -91,26 +86,24 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
     void fetchProducts(selectedCategory);
   }, [ownerId, selectedCategory]);
 
+  const hasCountryMetadata = useMemo(() => products.some(p => Boolean(p.pais)), [products]);
+
   const filtered = useMemo(() => products.filter(product => {
     const query = searchTerm.trim().toLowerCase();
     const matchesSearch = !query || product.name.toLowerCase().includes(query) || product.sku.toLowerCase().includes(query);
     const matchesCategory = selectedCategory === 'Todos' || product.family === selectedCategory;
     const matchesWarehouse = !canFilterWarehouse || selectedWarehouse === 'Todos' || product.warehouse === selectedWarehouse;
     const matchesStock = !canFilterInventory || filterStock === 'all' || (filterStock === 'in' ? product.stock > 0 : product.stock === 0);
-    const matchesCountry = !isDirector || selectedCountry === 'Todos' || product.pais === selectedCountry || (!product.pais && selectedCountry === 'SV');
+    const matchesCountry = !isDirector || !hasCountryMetadata || selectedCountry === 'Todos' || product.pais === selectedCountry;
     return matchesSearch && matchesCategory && matchesWarehouse && matchesStock && matchesCountry;
-  }), [canFilterInventory, canFilterWarehouse, filterStock, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
+  }), [canFilterInventory, canFilterWarehouse, filterStock, hasCountryMetadata, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
 
-  const tableColumns = (hidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
+  const tableColumns = (effectiveHidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
   const isTableLayout = isExecutive || (readOnly && !isPromotor);
 
-  // Bodegas asignadas dinámicamente al vendedor (según observación de Francisco: solo mostrar bodegas asignadas al vendedor)
   const assignedWarehouses = useMemo(() => {
     const fromProducts = Array.from(new Set(products.map(p => p.warehouse).filter(Boolean)));
-    if (fromProducts.length > 0) {
-      return fromProducts.map(name => ({ id: name.toLowerCase().replace(/\s+/g, '-'), name }));
-    }
-    return warehouses;
+    return fromProducts.map(name => ({ id: name.toLowerCase().replace(/\s+/g, '-'), name }));
   }, [products]);
 
   // Contar productos por bodega dinámicamente desde la BD
@@ -148,25 +141,14 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   {readOnly ? 'Catálogo de productos' : 'Inventario & Catálogo'}
                 </h1>
                 <p className="text-[11px] font-black uppercase tracking-widest text-brand-blue">
-                  {readOnly ? `${products.length} productos disponibles` : `Existencias por Bodega (${products.length} productos en BD)`}
+                  {readOnly ? `${products.length} productos disponibles` : `Existencias por Bodega (${products.length} productos)`}
                 </p>
               </div>
             </div>
-            {canWrite && (
-              <button 
-                type="button" 
-                onClick={() => alert('Función de nuevo producto conectada con permisos de escritura.')} 
-                className="flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-md shadow-brand-blue/20 transition-all hover:bg-brand-dark"
-              >
-                <Plus size={16} />
-                <span className="hidden md:inline">Nuevo Producto</span>
-              </button>
-            )}
           </div>
 
-          {/* Bodegas Selector Tabs (conteos provenientes de la API) */}
-          {/* Selector de País (Prioritario para Director antes de división) */}
-          {isDirector && (
+          {/* Selector de País (solo cuando los productos incluyen país) */}
+          {isDirector && hasCountryMetadata && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1 shrink-0">
                 <Globe size={13} className="text-brand-blue" /> País:
@@ -283,7 +265,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   <th scope="col" className="px-4 py-3">Familia</th>
                   {user?.country !== 'GT' && <th scope="col" className="px-4 py-3">División</th>}
                   <th scope="col" className="px-4 py-3">Presentación</th>
-                  {!hidePrices && <th scope="col" className="px-4 py-3">Precio</th>}
+                  {!effectiveHidePrices && <th scope="col" className="px-4 py-3">Precio</th>}
                   <th scope="col" className="px-4 py-3">Existencia</th>
                   {isDirector && <th scope="col" className="px-4 py-3">Vencimiento</th>}
                   {isDirector && <th scope="col" className="px-4 py-3">Estado</th>}
@@ -303,24 +285,28 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                       <div className="font-bold">{product.name}</div>
                       {product.description && <p className="mt-1 max-w-sm text-xs text-ink-muted">{product.description}</p>}
                     </td>
-                    {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-ink-muted">{product.clase ?? 'General'}</td>}
+                    {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-ink-muted">{product.clase ?? '—'}</td>}
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.family}</td>
                     {user?.country !== 'GT' && <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.division ?? '—'}</td>}
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.presentation}</td>
-                    {!hidePrices && <td className="whitespace-nowrap px-4 py-3 font-bold">${product.price.toFixed(2)}</td>}
+                    {!effectiveHidePrices && <td className="whitespace-nowrap px-4 py-3 font-bold">{formatMoney(product.price, product.pais || user?.country)}</td>}
                     <td className="whitespace-nowrap px-4 py-3"><ProductStatus product={product} /></td>
                     {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
                     {isDirector && (
                       <td className="whitespace-nowrap px-4 py-3">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
-                          product.estadoVencimiento === 'VENCIDO'
-                            ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
-                            : product.estadoVencimiento === 'POR VENCER'
-                            ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
-                            : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
-                        }`}>
-                          {product.estadoVencimiento ?? 'VIGENTE'}
-                        </span>
+                        {product.estadoVencimiento ? (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
+                            product.estadoVencimiento === 'VENCIDO'
+                              ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
+                              : product.estadoVencimiento === 'POR VENCER'
+                              ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
+                              : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
+                          }`}>
+                            {product.estadoVencimiento}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-ink-muted">—</span>
+                        )}
                       </td>
                     )}
                   </tr>
@@ -341,10 +327,14 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 <Skeleton className="h-20 w-20 shrink-0 rounded-2xl" />
                 <div className="flex-1 space-y-2 py-1"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-3 w-1/2" /></div>
               </div>
-            )) : filtered.length === 0 ? (
+            )) : error ? (
+              <div className="col-span-full">
+                <ErrorState message={error} onRetry={() => void fetchProducts(selectedCategory)} />
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl p-8">
                 <PackageOpen size={48} className="mx-auto mb-4 text-slate-300 dark:text-slate-600" />
-                <p className="font-bold text-slate-800 dark:text-white">Sin productos encontrados en la base de datos</p>
+                <p className="font-bold text-slate-800 dark:text-white">Sin productos encontrados</p>
                 <p className="text-xs text-slate-400 mt-1">Pruebe seleccionando otra bodega o categoría.</p>
               </div>
             ) : filtered.map(product => (
@@ -372,34 +362,38 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
                   {isDirector && (
                     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-                      <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
-                        {product.clase ?? 'General'}
-                      </span>
+                      {product.clase && (
+                        <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
+                          {product.clase}
+                        </span>
+                      )}
                       <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
                         Vence: {product.fechaVencimiento ?? '—'}
                       </span>
-                      <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
-                        product.estadoVencimiento === 'VENCIDO'
-                          ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
-                          : product.estadoVencimiento === 'POR VENCER'
-                          ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
-                          : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
-                      }`}>
-                        {product.estadoVencimiento ?? 'VIGENTE'}
-                      </span>
+                      {product.estadoVencimiento && (
+                        <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
+                          product.estadoVencimiento === 'VENCIDO'
+                            ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
+                            : product.estadoVencimiento === 'POR VENCER'
+                            ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
+                            : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
+                        }`}>
+                          {product.estadoVencimiento}
+                        </span>
+                      )}
                     </div>
                   )}
 
                   <div className="mt-4 pt-3 border-t border-surface-border dark:border-slate-800 flex items-center justify-between text-xs">
-                    {!hidePrices && (
+                    {!effectiveHidePrices && (
                       <div>
                         <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
                         <strong className="text-base font-black text-slate-800 dark:text-white">
-                          ${product.price.toFixed(2)}
+                          {formatMoney(product.price, product.pais || user?.country)}
                         </strong>
                       </div>
                     )}
-                    <div className={hidePrices ? 'text-left' : 'text-right'}>
+                    <div className={effectiveHidePrices ? 'text-left' : 'text-right'}>
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">Bodega</span>
                       <span className="font-bold text-brand-blue">{product.warehouse}</span>
                     </div>
@@ -479,7 +473,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
             <div className="space-y-3">
               <p className="text-[11px] font-black uppercase tracking-widest text-slate-800 dark:text-slate-200">
-                Existencias en base de datos
+                Existencias disponibles
               </p>
 
               <div className="p-4 bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-2xl shadow-sm space-y-2">
@@ -496,16 +490,16 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   <span className="flex items-center gap-1.5">
                     <Warehouse size={13} className="text-brand-blue" /> {viewingLotsProduct.warehouse}
                   </span>
-                  {!hidePrices && (
+                  {!effectiveHidePrices && (
                     <span className="flex items-center gap-1.5 font-bold text-brand-blue">
-                      Precio: ${viewingLotsProduct.price.toFixed(2)}
+                      Precio: {formatMoney(viewingLotsProduct.price, viewingLotsProduct.pais || user?.country)}
                     </span>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Información de Lote y Vencimiento acordada en Reunión SAGRISA */}
+            {/* Información de Lote y Vencimiento (solo datos reales del ERP) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
@@ -513,7 +507,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 </p>
                 {(viewingLotsProduct.family === 'Agrícola' || viewingLotsProduct.family === 'Veterinaria') && (
                   <span className="text-[10px] font-black text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md flex items-center gap-1">
-                    <AlertTriangle size={11} /> Requisito SAGRISA
+                    <AlertTriangle size={11} /> Control de lote
                   </span>
                 )}
               </div>
@@ -523,7 +517,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   <div>
                     <span className="text-[10px] font-bold text-slate-400 uppercase block">Número de Lote</span>
                     <strong className="font-black text-slate-800 dark:text-white">
-                      {viewingLotsProduct.lote || `LOT-${viewingLotsProduct.sku.slice(0, 4)}-${new Date().getFullYear()}`}
+                      {viewingLotsProduct.lote || 'Sin lote registrado'}
                     </strong>
                   </div>
                   <div>
@@ -540,19 +534,23 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                       <Calendar size={12} /> Fecha de Vencimiento
                     </span>
                     <strong className="text-xs font-black text-slate-800 dark:text-white">
-                      {viewingLotsProduct.fechaVencimiento || '2027-06-30'}
+                      {viewingLotsProduct.fechaVencimiento || 'Sin fecha registrada'}
                     </strong>
                   </div>
                   <div>
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
-                      viewingLotsProduct.estadoVencimiento === 'VENCIDO'
-                        ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400'
-                        : viewingLotsProduct.estadoVencimiento === 'POR VENCER'
-                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-400'
-                        : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400'
-                    }`}>
-                      ● {viewingLotsProduct.estadoVencimiento || 'VIGENTE'}
-                    </span>
+                    {viewingLotsProduct.estadoVencimiento ? (
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
+                        viewingLotsProduct.estadoVencimiento === 'VENCIDO'
+                          ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400'
+                          : viewingLotsProduct.estadoVencimiento === 'POR VENCER'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-400'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400'
+                      }`}>
+                        ● {viewingLotsProduct.estadoVencimiento}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Sin estado</span>
+                    )}
                   </div>
                 </div>
               </div>

@@ -23,7 +23,7 @@ type BackendCreateOrderPayload = {
   }>;
 };
 
-function mapEstatus(estatus: string): OrderStatus {
+function mapEstatus(estatus?: string | null): OrderStatus {
   const map: Record<string, OrderStatus> = {
     activo: 'draft',
     procesado: 'approved',
@@ -33,7 +33,7 @@ function mapEstatus(estatus: string): OrderStatus {
     rechazado: 'rejected',
     facturado: 'fulfilled',
   };
-  return map[estatus.trim().toLowerCase()] ?? 'draft';
+  return map[(estatus ?? '').trim().toLowerCase()] ?? 'draft';
 }
 
 function mapPedidoEncabezado(pedido: BackendPedidoEncabezado): Order {
@@ -103,8 +103,8 @@ function isOfflineQueued(value: unknown): value is OfflineOrderResponse {
 
 export const orderService = {
   getMyOrders: async (): Promise<Order[]> => {
-    const response = await fetchApi<BackendPedidoEncabezado[] | PagedApiResponse<BackendPedidoEncabezado>>(`${API_ENDPOINTS.pedidos}?pageNumber=1&pageSize=500`);
-    const data = Array.isArray(response) ? response : response.items ?? [];
+    const response = await fetchApi<BackendPedidoEncabezado[] | PagedApiResponse<BackendPedidoEncabezado> | null>(`${API_ENDPOINTS.pedidos}?pageNumber=1&pageSize=500`);
+    const data = Array.isArray(response) ? response : response?.items ?? [];
     return data.map(mapPedidoEncabezado);
   },
   getOrderById: async (id: string): Promise<Order> => {

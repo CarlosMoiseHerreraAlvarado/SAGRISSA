@@ -1,4 +1,5 @@
 import { fetchApi } from '../../../core/api/api.config';
+import { syncService } from '../../../core/api/sync.service';
 import { trackEvent } from '../../../core/utils/appInsights';
 import { API_ENDPOINTS } from '../../../core/api/endpoints';
 
@@ -8,6 +9,12 @@ export interface PendingInvoice {
   total: number;
   balance: number;
   date: string;
+}
+
+export interface PendingInvoicesResult {
+  items: PendingInvoice[];
+  fromCache: boolean;
+  updatedAt: number;
 }
 
 export interface PaymentRecord {
@@ -76,6 +83,31 @@ export const cobrosService = {
 
     if (response._offlineQueued) {
       trackEvent('collections.created.offline', { invoiceId: stablePayment.invoiceId, amount: stablePayment.amount });
+      if (stablePayment.codCliente) {
+        try {
+          const cached = await syncService.getPendingInvoicesLocally<PendingInvoice>(stablePayment.codCliente);
+          if (cached) {
+            const allocations = new Map<string, number>();
+            if (Array.isArray(stablePayment.facturas) && stablePayment.facturas.length > 0) {
+              for (const alloc of stablePayment.facturas) {
+                allocations.set(alloc.facturaId, (allocations.get(alloc.facturaId) ?? 0) + Number(alloc.montoAbono || 0));
+              }
+            } else if (stablePayment.invoiceId) {
+              allocations.set(stablePayment.invoiceId, Number(stablePayment.amount || 0));
+            }
+            const adjusted = cached.items
+              .map(inv => {
+                const paid = allocations.get(inv.id) ?? 0;
+                if (paid <= 0) return inv;
+                return { ...inv, balance: Math.max(0, Number((inv.balance - paid).toFixed(2))) };
+              })
+              .filter(inv => inv.balance > 0);
+            await syncService.savePendingInvoicesLocally(stablePayment.codCliente, adjusted, undefined, cached.updatedAt);
+          }
+        } catch {
+          // No bloquear el recibo offline si falla el ajuste local de caché
+        }
+      }
       return {
         id: stablePayment.id!,
         correlativo: 'PENDIENTE-SYNC',
@@ -97,7 +129,54 @@ export const cobrosService = {
     return response;
   },
 
-  getPaymentHistory: async (): Promise<PaymentRecord[]> => fetchApi<PaymentRecord[]>(API_ENDPOINTS.cobros),
+  getPaymentHistory: async (): Promise<PaymentRecord[]> => {
+    const response = await fetchApi<PaymentRecord[] | { items?: PaymentRecord[] } | null>(`${API_ENDPOINTS.cobros}?pageNumber=1&pageSize=200`);
+    if (Array.isArray(response)) return response;
+    return Array.isArray(response?.items) ? response.items : [];
+  },
 
-  getPendingInvoices: async (customerId: string): Promise<PendingInvoice[]> => fetchApi<PendingInvoice[]>(API_ENDPOINTS.cobrosPendientes(customerId)),
+  getPendingInvoicesWithMeta: async (customerId: string): Promise<PendingInvoicesResult> => {
+    const readCached = async () => syncService.getPendingInvoicesLocally<PendingInvoice>(customerId);
+
+    if (!navigator.onLine) {
+      const cached = await readCached();
+      if (cached) {
+        return { items: cached.items, fromCache: true, updatedAt: cached.updatedAt };
+      }
+      throw new Error(
+        'Sin conexión y sin facturas guardadas localmente para este cliente. Seleccione este cliente con conexión al menos una vez para habilitar cobros offline.'
+      );
+    }
+
+    try {
+      const response = await fetchApi<PendingInvoice[] | { items?: PendingInvoice[] } | null>(
+        API_ENDPOINTS.cobrosPendientes(customerId)
+      );
+      const items = Array.isArray(response)
+        ? response
+        : Array.isArray(response?.items)
+          ? response.items
+          : [];
+      const updatedAt = await syncService.savePendingInvoicesLocally(customerId, items);
+      return { items, fromCache: false, updatedAt };
+    } catch (caught) {
+      const isNetworkFailure = !navigator.onLine || caught instanceof TypeError;
+      if (isNetworkFailure) {
+        const cached = await readCached();
+        if (cached) {
+          return { items: cached.items, fromCache: true, updatedAt: cached.updatedAt };
+        }
+      }
+      throw caught;
+    }
+  },
+
+  getPendingInvoices: async (customerId: string): Promise<PendingInvoice[]> => {
+    const result = await cobrosService.getPendingInvoicesWithMeta(customerId);
+    return result.items;
+  },
+
+  getCachedPendingInvoicesSummary: async (): Promise<Record<string, { count: number; updatedAt: number }>> => {
+    return syncService.getPendingInvoicesTimestamps();
+  },
 };

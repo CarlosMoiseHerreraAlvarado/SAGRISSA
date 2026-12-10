@@ -88,14 +88,20 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
             ) : (
               filtered.map(payment => {
                 const Icon = getIcon(payment.paymentMethod);
+                const statusBadge = payment.status === 'rejected'
+                  ? { label: 'Rechazado', cls: 'bg-red-50 text-red-600 border-red-100', dot: 'bg-red-500' }
+                  : payment.status === 'pending'
+                    ? { label: 'Pendiente', cls: 'bg-amber-50 text-amber-700 border-amber-100', dot: 'bg-amber-500' }
+                    : { label: 'Aplicado', cls: 'bg-emerald-50 text-emerald-600 border-emerald-100', dot: 'bg-emerald-500' };
+                const symbol = (payment.customerName || '').toUpperCase().startsWith('GT') ? 'Q' : '$';
                 return (
                   <ListCard key={payment.id} onClick={() => {}}>
                     <ListCardHeader 
                       title={payment.invoiceNumber}
                       badge={
-                        <div className="flex items-center gap-1.5 bg-emerald-50 text-emerald-600 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase border border-emerald-100">
-                          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Aplicado
+                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[9px] font-black uppercase border ${statusBadge.cls}`}>
+                          <div className={`w-1.5 h-1.5 rounded-full ${statusBadge.dot}`} />
+                          {statusBadge.label}
                         </div>
                       }
                     />
@@ -114,7 +120,9 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
                       </div>
                       <div className="text-right">
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Monto</p>
-                        <p className="text-lg font-black text-slate-800">${payment.amount.toLocaleString()}</p>
+                        <p className="text-lg font-black text-slate-800">
+                          {symbol}{Number(payment.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </p>
                       </div>
                     </div>
 

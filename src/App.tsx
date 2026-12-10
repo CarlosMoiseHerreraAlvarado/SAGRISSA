@@ -39,7 +39,8 @@ const VendedorMetasPage = lazy(() => import('./features/dashboards/pages/Vendedo
 
 function RootRedirect() {
   const { user } = useAuth();
-  return <Navigate to={user ? DEFAULT_ROUTES[user.role] : '/login'} replace />;
+  const target = user ? (DEFAULT_ROUTES[user.role] ?? '/app/config') : '/login';
+  return <Navigate to={target} replace />;
 }
 
 function RouteLoader() {
@@ -114,7 +115,7 @@ function App() {
               <Route element={<ProtectedRoute requiredPermissions="approvals.read" />}>
                 <Route path="supervisor/aprobaciones" element={<SupervisorApprovalsPage />} />
               </Route>
-              <Route path="supervisor/catalogo" element={<CatalogoPage />} />
+              <Route path="supervisor/catalogo" element={<CatalogoPage readOnly />} />
             </Route>
 
 
@@ -126,7 +127,7 @@ function App() {
               </Route>
               <Route path="gerente/metas" element={<GerenteMetasPage />} />
               <Route path="gerente/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
-              <Route path="gerente/catalogo" element={<CatalogoPage />} />
+              <Route path="gerente/catalogo" element={<CatalogoPage readOnly />} />
             </Route>
 
 
@@ -136,7 +137,7 @@ function App() {
               <Route path="director/analytics" element={<DirectorAnalyticsPage />} />
               <Route path="director/metas" element={<GerenteMetasPage />} />
               <Route path="director/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
-              <Route path="director/catalogo" element={<CatalogoPage />} />
+              <Route path="director/catalogo" element={<CatalogoPage readOnly />} />
             </Route>
 
 
@@ -151,7 +152,7 @@ function App() {
 
 
             {/* ─── Redirects legacy y catch-all para evitar pantalla en blanco ─── */}
-            <Route path="home" element={<Navigate to="/app/cliente/home" replace />} />
+            <Route path="home" element={<RootRedirect />} />
             <Route path="*" element={<RootRedirect />} />
 
           </Route>

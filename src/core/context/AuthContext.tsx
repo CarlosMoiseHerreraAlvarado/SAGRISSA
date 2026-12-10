@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../../types';
 import { AuthContext } from './AuthContextDef';
+import { syncService } from '../api/sync.service';
 
 const AUTH_USER_KEY = 'sagrissa_user';
 const AUTH_TOKEN_KEY = 'sagrissa_auth_token';
@@ -98,8 +99,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    const ownerId = user?.id?.trim();
     setUser(null);
     clearStoredSession();
+    if (ownerId) {
+      void syncService.clearCatalogLocally(ownerId).catch(() => {});
+      void syncService.clearCustomersLocally(ownerId).catch(() => {});
+      void syncService.clearPendingInvoicesLocally(ownerId).catch(() => {});
+    }
   };
 
   return (

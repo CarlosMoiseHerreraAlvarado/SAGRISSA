@@ -115,12 +115,15 @@ export default function FacturaDetailCliente() {
                   <div className="pt-5 border-t border-slate-200 flex justify-between items-end">
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Titular Cuenta</p>
-                      <p className="font-black text-slate-800 text-[14px]">{user?.name || invoice.customer.name}</p>
-                      <p className="text-[11px] font-medium text-slate-400">ID: {invoice.customer.id}</p>
+                      <p className="font-black text-slate-800 text-[14px]">{invoice.customer?.name || user?.name || 'Cliente'}</p>
+                      <p className="text-[11px] font-medium text-slate-400">ID: {invoice.customer?.id || '—'}</p>
                     </div>
                     <div className="text-right">
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Saldo Pendiente</p>
-                      <p className="font-black text-red-500 text-lg">${invoice.balance.toLocaleString()}</p>
+                      <p className="font-black text-red-500 text-lg">
+                        {((invoice.customer?.id || user?.country || '').toUpperCase().startsWith('GT') ? 'Q' : '$')}
+                        {Number(invoice.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
                     </div>
                   </div>
                 </>

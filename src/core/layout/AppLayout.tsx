@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   BarChart3,
+  ChevronRight,
   ClipboardList,
+  Clock,
   CloudSync,
   DollarSign,
   FileText,
@@ -13,17 +16,52 @@ import {
   RefreshCcw,
   Settings,
   Target,
+  Trash2,
   Users,
   WifiOff,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useOfflineSync } from '../hooks/useOfflineSync';
-import { syncService } from '../api/sync.service';
+import { SYNC_QUEUE_UPDATED_EVENT, syncService, type SyncTask } from '../api/sync.service';
 import { fetchApi } from '../api/api.config';
 import type { Permission, Role } from '../../types';
 import { hasPermission } from '../auth/permissions';
 import { BottomSheet } from '../ui/BottomSheet';
 import { APP_ROUTES } from '../routing/routes';
+import { getCurrencySymbol } from '../utils/currency';
+
+function formatTaskSummary(task: SyncTask): { title: string; subtitle: string } {
+  const payload = task.payload ?? {};
+  if (task.resource === 'collections') {
+    const customerName = typeof payload.customerName === 'string' && payload.customerName.trim()
+      ? payload.customerName.trim()
+      : (typeof payload.codCliente === 'string' ? payload.codCliente : 'Cliente');
+    const codCliente = typeof payload.codCliente === 'string' ? payload.codCliente : undefined;
+    const currency = getCurrencySymbol(codCliente);
+    const amount = typeof payload.amount === 'number' ? `${currency}${payload.amount.toFixed(2)}` : '';
+    const invoice = typeof payload.invoiceNumber === 'string' && payload.invoiceNumber ? ` · Fact. ${payload.invoiceNumber}` : '';
+    return {
+      title: `Cobro offline${amount ? ` (${amount})` : ''}`,
+      subtitle: `${customerName}${invoice}`,
+    };
+  }
+  if (task.resource === 'orders') {
+    const customerId = typeof payload.customerId === 'string'
+      ? payload.customerId
+      : (typeof payload.codCliente === 'string' ? payload.codCliente : '');
+    const items = Array.isArray(payload.items) ? payload.items.length : 0;
+    const currency = getCurrencySymbol(customerId);
+    const total = typeof payload.total === 'number' ? ` · ${currency}${payload.total.toFixed(2)}` : '';
+    return {
+      title: `Pedido offline${customerId ? ` · ${customerId}` : ''}`,
+      subtitle: `${items > 0 ? `${items} línea(s)` : 'Pedido en cola'}${total}`,
+    };
+  }
+  return {
+    title: 'Actualización de catálogo',
+    subtitle: `${task.method} ${task.endpoint}`,
+  };
+}
 
 interface NavItem {
   label: string;
@@ -92,28 +130,41 @@ export default function AppLayout() {
   const { user, logout } = useAuth();
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
-  const [failedCount, setFailedCount] = useState(0);
+  const [pendingTasks, setPendingTasks] = useState<SyncTask[]>([]);
+  const [failedTasks, setFailedTasks] = useState<SyncTask[]>([]);
   const [syncMessage, setSyncMessage] = useState('');
+  const [isQueueSheetOpen, setIsQueueSheetOpen] = useState(false);
   // El panel "Más" se cierra solo al cambiar de ruta: su estado se deriva del pathname.
   const [moreOpenPath, setMoreOpenPath] = useState<string | null>(null);
   const isMoreOpen = moreOpenPath === location.pathname;
   const setIsMoreOpen = (open: boolean) => setMoreOpenPath(open ? location.pathname : null);
 
+  const pendingCount = pendingTasks.length;
+  const failedCount = failedTasks.length;
+  const canUseOfflineQueue = Boolean(user?.isOfflineCapable);
+
   useOfflineSync();
 
-  useEffect(() => {
-    const refreshQueue = () => {
-      void Promise.all([syncService.getQueue(), syncService.getFailedQueue()]).then(([queue, failed]) => {
-        setPendingCount(queue.length);
-        setFailedCount(failed.length);
-      });
-    };
+  const refreshQueue = useCallback(async () => {
+    const [queue, failed] = await Promise.all([syncService.getQueue(), syncService.getFailedQueue()]);
+    setPendingTasks(queue);
+    setFailedTasks(failed);
+  }, []);
 
-    refreshQueue();
-    const interval = window.setInterval(refreshQueue, 5000);
-    return () => window.clearInterval(interval);
-  }, [isOnline]);
+  useEffect(() => {
+    void refreshQueue();
+    const handleSyncUpdated = () => {
+      void refreshQueue();
+    };
+    window.addEventListener(SYNC_QUEUE_UPDATED_EVENT, handleSyncUpdated);
+    const interval = window.setInterval(() => {
+      void refreshQueue();
+    }, 5000);
+    return () => {
+      window.removeEventListener(SYNC_QUEUE_UPDATED_EVENT, handleSyncUpdated);
+      window.clearInterval(interval);
+    };
+  }, [isOnline, refreshQueue]);
 
   useEffect(() => {
     const updateStatus = () => setIsOnline(navigator.onLine);
@@ -131,8 +182,7 @@ export default function AppLayout() {
     setSyncMessage('Sincronizando operaciones pendientes...');
     try {
       const result = await syncService.processQueue(fetchApi);
-      setPendingCount(result.pending);
-      setFailedCount(result.failed);
+      await refreshQueue();
       setSyncMessage(result.authExpired
         ? 'La sesión expiró. Inicie sesión para continuar la sincronización.'
         : result.pending > 0
@@ -148,20 +198,22 @@ export default function AppLayout() {
     }
   };
 
-  const handleRetryFailed = async () => {
-    await syncService.retryFailed();
-    const queue = await syncService.getQueue();
-    const failed = await syncService.getFailedQueue();
-    setPendingCount(queue.length);
-    setFailedCount(failed.length);
-    setSyncMessage('Operaciones fallidas devueltas a la cola.');
+  const handleRetryFailed = async (taskId?: string) => {
+    await syncService.retryFailed(taskId);
+    await refreshQueue();
+    setSyncMessage(taskId ? 'Operación devuelta a la cola.' : 'Operaciones fallidas devueltas a la cola.');
+    window.setTimeout(() => setSyncMessage(''), 4000);
   };
 
-  const handleDiscardFailed = async () => {
-    if (!window.confirm('¿Descartar las operaciones fallidas de esta sesión?')) return;
-    await syncService.discardFailed();
-    setFailedCount(0);
-    setSyncMessage('Operaciones fallidas descartadas.');
+  const handleDiscardFailed = async (taskId?: string) => {
+    const promptText = taskId
+      ? '¿Descartar esta operación fallida? Esta acción no se puede deshacer.'
+      : '¿Descartar todas las operaciones fallidas de esta sesión?';
+    if (!window.confirm(promptText)) return;
+    await syncService.discardFailed(taskId);
+    await refreshQueue();
+    setSyncMessage(taskId ? 'Operación descartada.' : 'Operaciones fallidas descartadas.');
+    window.setTimeout(() => setSyncMessage(''), 4000);
   };
 
   const handleLogout = async () => {
@@ -226,38 +278,50 @@ export default function AppLayout() {
           })}
         </nav>
 
-        {/* Sync Status Box */}
-        <div className="mx-4 mb-4 rounded-2xl border border-surface-border dark:border-slate-800 bg-surface-soft dark:bg-slate-800/60 px-5 py-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className={`h-2 w-2 rounded-full ${isOnline ? 'animate-pulse bg-emerald-500' : 'bg-amber-500'}`} />
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
-                {isOnline ? 'En línea' : 'Modo local'}
-              </span>
+        {/* Sync Status Box (solo roles con capacidad offline) */}
+        {canUseOfflineQueue && (
+          <div className="mx-4 mb-4 rounded-2xl border border-surface-border dark:border-slate-800 bg-surface-soft dark:bg-slate-800/60 px-5 py-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className={`h-2 w-2 rounded-full ${isOnline ? 'animate-pulse bg-emerald-500' : 'bg-amber-500'}`} />
+                <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400">
+                  {isOnline ? 'En línea' : 'Modo local'}
+                </span>
+              </div>
+              <CloudSync aria-hidden="true" size={14} className={isSyncing ? 'animate-spin text-brand-blue' : 'text-slate-400'} />
             </div>
-            <CloudSync aria-hidden="true" size={14} className={isSyncing ? 'animate-spin text-brand-blue' : 'text-slate-400'} />
-          </div>
-          {pendingCount > 0 && <p className="mb-2 text-[10px] font-bold text-amber-600">{pendingCount} operación(es) en cola</p>}
-          {failedCount > 0 && (
-            <div className="mb-2 space-y-1">
-              <p className="text-[10px] font-bold text-red-600">{failedCount} fallida(s)</p>
-              <div className="flex gap-2">
+            {(pendingCount > 0 || failedCount > 0) && (
+              <button
+                type="button"
+                onClick={() => setIsQueueSheetOpen(true)}
+                className="mb-2 flex w-full items-center justify-between rounded-xl bg-white dark:bg-slate-900 px-3 py-2 text-left text-[10px] font-bold border border-surface-border dark:border-slate-700 hover:border-brand-blue/50"
+              >
+                <span className={failedCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}>
+                  {pendingCount > 0 ? `${pendingCount} en cola` : ''}
+                  {pendingCount > 0 && failedCount > 0 ? ' · ' : ''}
+                  {failedCount > 0 ? `${failedCount} con error` : ''}
+                </span>
+                <ChevronRight size={13} className="text-slate-400" aria-hidden="true" />
+              </button>
+            )}
+            {failedCount > 0 && (
+              <div className="mb-2 flex gap-3 px-1">
                 <button type="button" onClick={() => void handleRetryFailed()} className="text-[9px] font-black text-brand-blue underline">Reintentar</button>
                 <button type="button" onClick={() => void handleDiscardFailed()} className="text-[9px] font-black text-red-500 underline">Descartar</button>
               </div>
-            </div>
-          )}
-          {syncMessage && <p role="status" className="mb-2 text-[10px] font-bold text-brand-blue">{syncMessage}</p>}
-          <button
-            type="button"
-            onClick={() => void handleManualSync()}
-            disabled={!isOnline || isSyncing}
-            className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 text-[9px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-300 hover:text-brand-blue disabled:opacity-40"
-          >
-            <RefreshCcw aria-hidden="true" size={12} className={isSyncing ? 'animate-spin' : undefined} />
-            Sincronizar
-          </button>
-        </div>
+            )}
+            {syncMessage && <p role="status" className="mb-2 text-[10px] font-bold text-brand-blue">{syncMessage}</p>}
+            <button
+              type="button"
+              onClick={() => void handleManualSync()}
+              disabled={!isOnline || isSyncing}
+              className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-surface-border dark:border-slate-700 bg-white dark:bg-slate-900 py-1.5 text-[9px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-300 hover:text-brand-blue disabled:opacity-40"
+            >
+              <RefreshCcw aria-hidden="true" size={12} className={isSyncing ? 'animate-spin' : undefined} />
+              Sincronizar
+            </button>
+          </div>
+        )}
 
         {/* User profile footer */}
         <div className="border-t border-surface-border dark:border-slate-800 bg-surface-soft/50 dark:bg-slate-900 px-6 py-4">
@@ -281,12 +345,57 @@ export default function AppLayout() {
 
       {/* Main App Container */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {!isOnline && (
-          <div role="status" className="z-50 flex min-h-10 items-center justify-center gap-3 bg-amber-500 px-4 py-2 text-white shadow-sm">
-            <WifiOff aria-hidden="true" size={16} />
-            <span className="text-center text-[11px] font-black uppercase tracking-widest">
-              Modo offline activo · Operando con almacenamiento local
-            </span>
+        {(!isOnline || (canUseOfflineQueue && (pendingCount > 0 || failedCount > 0))) && (
+          <div
+            role="status"
+            className={`safe-top z-50 flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-2 text-white shadow-sm ${
+              !isOnline
+                ? 'bg-amber-600'
+                : failedCount > 0
+                  ? 'bg-red-600'
+                  : 'bg-brand-blue'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {!isOnline ? (
+                <WifiOff aria-hidden="true" size={16} className="shrink-0" />
+              ) : failedCount > 0 ? (
+                <AlertTriangle aria-hidden="true" size={16} className="shrink-0" />
+              ) : (
+                <CloudSync aria-hidden="true" size={16} className={`shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+              )}
+              <span className="text-[11px] font-black uppercase tracking-wider">
+                {!isOnline
+                  ? 'Modo offline · Operando con almacenamiento local'
+                  : failedCount > 0
+                    ? `${failedCount} operación(es) fallida(s)${pendingCount > 0 ? ` · ${pendingCount} en cola` : ''}`
+                    : `${pendingCount} operación(es) pendiente(s) de sincronizar`}
+              </span>
+            </div>
+
+            {canUseOfflineQueue && (pendingCount > 0 || failedCount > 0) && (
+              <div className="flex items-center gap-2">
+                {isOnline && pendingCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleManualSync()}
+                    disabled={isSyncing}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-xl bg-white/20 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white hover:bg-white/30 disabled:opacity-50"
+                  >
+                    <RefreshCcw aria-hidden="true" size={12} className={isSyncing ? 'animate-spin' : undefined} />
+                    {isSyncing ? 'Sincronizando…' : 'Sincronizar'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsQueueSheetOpen(true)}
+                  className="inline-flex min-h-8 items-center gap-1 rounded-xl bg-white px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-900 shadow-sm hover:bg-slate-100"
+                >
+                  Ver cola ({pendingCount + failedCount})
+                  <ChevronRight aria-hidden="true" size={13} />
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -339,6 +448,22 @@ export default function AppLayout() {
         {/* Mobile More Options BottomSheet */}
         <BottomSheet open={isMoreOpen} title="Más opciones de navegación" onClose={() => setIsMoreOpen(false)}>
           <nav className="grid gap-2" aria-label="Más opciones de navegación">
+            {canUseOfflineQueue && (pendingCount > 0 || failedCount > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  setIsQueueSheetOpen(true);
+                }}
+                className="flex min-h-12 w-full items-center justify-between gap-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-4 py-3 text-left text-sm font-bold text-amber-900 dark:text-amber-200"
+              >
+                <span className="flex items-center gap-3">
+                  <CloudSync aria-hidden="true" size={19} />
+                  <span>Operaciones pendientes ({pendingCount + failedCount})</span>
+                </span>
+                <ChevronRight aria-hidden="true" size={16} />
+              </button>
+            )}
             {mobileMoreItems.map(({ label, path: itemPath, Icon }) => {
               const active = isActive(itemPath);
               return (
@@ -359,6 +484,151 @@ export default function AppLayout() {
               );
             })}
           </nav>
+        </BottomSheet>
+
+        {/* Operaciones Pendientes BottomSheet (visible en móvil y escritorio, persiste tras recarga) */}
+        <BottomSheet
+          open={isQueueSheetOpen}
+          title="Operaciones pendientes de sincronización"
+          onClose={() => setIsQueueSheetOpen(false)}
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-surface-border dark:border-slate-800 bg-surface-soft dark:bg-slate-800/70 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <div className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                <span className="text-xs font-black text-ink dark:text-white">
+                  {isOnline ? 'Conexión disponible' : 'Sin conexión · Guardado localmente'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleManualSync()}
+                disabled={!isOnline || isSyncing || pendingCount === 0}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-brand-blue px-3.5 py-1.5 text-[11px] font-black uppercase tracking-wider text-white disabled:opacity-40"
+              >
+                <RefreshCcw aria-hidden="true" size={13} className={isSyncing ? 'animate-spin' : undefined} />
+                {isSyncing ? 'Sincronizando…' : 'Sincronizar ahora'}
+              </button>
+            </div>
+
+            {syncMessage && (
+              <p role="status" className="rounded-xl bg-brand-blue/10 px-3.5 py-2 text-xs font-bold text-brand-blue">
+                {syncMessage}
+              </p>
+            )}
+
+            {pendingCount === 0 && failedCount === 0 ? (
+              <p className="py-6 text-center text-sm font-semibold text-ink-muted">
+                No hay operaciones pendientes ni fallidas en este dispositivo.
+              </p>
+            ) : (
+              <>
+                {pendingTasks.length > 0 && (
+                  <section aria-label="En cola para sincronizar" className="space-y-2">
+                    <h3 className="text-[11px] font-black uppercase tracking-widest text-amber-600 dark:text-amber-400">
+                      En cola ({pendingTasks.length})
+                    </h3>
+                    {pendingTasks.map(task => {
+                      const info = formatTaskSummary(task);
+                      return (
+                        <div
+                          key={task.id}
+                          className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-3.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-black text-slate-800 dark:text-white">{info.title}</p>
+                              <p className="truncate text-xs font-semibold text-slate-600 dark:text-slate-300">{info.subtitle}</p>
+                            </div>
+                            <span className="shrink-0 rounded-lg bg-amber-100 dark:bg-amber-900/60 px-2 py-0.5 text-[10px] font-black uppercase text-amber-800 dark:text-amber-200">
+                              Pendiente
+                            </span>
+                          </div>
+                          <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            <Clock size={12} aria-hidden="true" />
+                            Guardada el {new Date(task.timestamp).toLocaleString('es-SV')}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+
+                {failedTasks.length > 0 && (
+                  <section aria-label="Operaciones fallidas" className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[11px] font-black uppercase tracking-widest text-red-600 dark:text-red-400">
+                        Requieren revisión ({failedTasks.length})
+                      </h3>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryFailed()}
+                          className="text-[11px] font-black text-brand-blue underline"
+                        >
+                          Reintentar todas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDiscardFailed()}
+                          className="text-[11px] font-black text-red-600 underline"
+                        >
+                          Descartar todas
+                        </button>
+                      </div>
+                    </div>
+                    {failedTasks.map(task => {
+                      const info = formatTaskSummary(task);
+                      return (
+                        <div
+                          key={task.id}
+                          className="rounded-2xl border border-red-200 dark:border-red-900 bg-red-50/70 dark:bg-red-950/30 p-3.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-black text-slate-800 dark:text-white">{info.title}</p>
+                              <p className="truncate text-xs font-semibold text-slate-600 dark:text-slate-300">{info.subtitle}</p>
+                            </div>
+                            <span className="shrink-0 rounded-lg bg-red-100 dark:bg-red-900/60 px-2 py-0.5 text-[10px] font-black uppercase text-red-700 dark:text-red-200">
+                              Error
+                            </span>
+                          </div>
+                          {task.lastError && (
+                            <p className="mt-1.5 text-xs font-semibold text-red-700 dark:text-red-300">
+                              {task.lastError}
+                            </p>
+                          )}
+                          <div className="mt-2.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              {new Date(task.timestamp).toLocaleString('es-SV')}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleRetryFailed(task.id)}
+                                className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-brand-blue px-2.5 py-1 text-[10px] font-black uppercase text-white"
+                              >
+                                <RefreshCcw size={11} aria-hidden="true" />
+                                Reintentar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDiscardFailed(task.id)}
+                                className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-red-200 dark:border-red-800 bg-white dark:bg-slate-900 px-2.5 py-1 text-[10px] font-black uppercase text-red-600"
+                              >
+                                <Trash2 size={11} aria-hidden="true" />
+                                Descartar
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
+              </>
+            )}
+          </div>
         </BottomSheet>
       </div>
     </div>

@@ -148,11 +148,11 @@ export default function LoginPage() {
       const nextUser = buildUser(response, cleanDui);
       login(nextUser, response.accessToken ?? response.token, response.expiresAt);
       trackEvent('auth.login.success', { role: nextUser.role });
-      navigate(DEFAULT_ROUTES[nextUser.role], { replace: true });
+      navigate(DEFAULT_ROUTES[nextUser.role] ?? '/app/config', { replace: true });
     } catch (caught: unknown) {
       trackEvent('auth.login.failure', { reason: caught instanceof Error ? caught.message : 'unknown' });
       setError(caught instanceof DOMException && caught.name === 'TimeoutError'
-        ? 'El servidor tardo demasiado en responder. Intente nuevamente en unos segundos.'
+        ? 'El servidor tardó demasiado en responder. Intente nuevamente en unos segundos.'
         : caught instanceof Error ? caught.message : 'No fue posible iniciar sesión.');
     } finally {
       window.clearTimeout(slowTimer);
@@ -162,6 +162,7 @@ export default function LoginPage() {
   };
 
   const handleAction = () => {
+    if (loading) return;
     setError('');
     if (step === 'dui') {
       if (!isValid) {
@@ -230,7 +231,7 @@ export default function LoginPage() {
             {loading ? <span className="flex items-center justify-center gap-2"><Loader2 size={18} className="animate-spin" aria-hidden="true" /> Validando</span> : step === 'dui' ? 'Continuar' : 'Iniciar sesión'}
           </button>
 
-          {slowLogin && <p className="mt-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-300" role="status">El servidor esta tardando en responder. Puede estar despertando; espere unos segundos.</p>}
+          {slowLogin && <p className="mt-3 text-center text-xs font-semibold text-amber-700 dark:text-amber-300" role="status">El servidor está tardando en responder. Puede estar despertando; espere unos segundos.</p>}
 
           <div className="mt-auto pt-12 text-center">
             <p className="text-xs font-medium text-ink-muted dark:text-slate-300">El rol y las capacidades se asignan desde el servidor.</p>

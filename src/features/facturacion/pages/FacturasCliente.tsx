@@ -8,7 +8,7 @@ import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { EmptyState } from '../../../core/ui/EmptyState';
 import { SkeletonListItem } from '../../../core/ui/Skeleton';
 import { facturaService, type InvoiceSummary } from '../services/factura.service';
-import { reportsService } from '../../dashboards/services/reports.service';
+import { accountService } from '../services/account.service';
 import { ErrorState } from '../../../core/ui/ErrorState';
 
 export default function FacturasCliente() {
@@ -46,16 +46,11 @@ export default function FacturasCliente() {
   });
 
   const handleExport = async () => {
+    setError('');
     try {
-      await reportsService.downloadReport({
-        id: 'invoices',
-        title: 'Listado_Facturas_Cliente',
-        type: 'XLSX',
-        size: '15KB',
-        date: new Date().toLocaleDateString()
-      });
+      await accountService.downloadStatement();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'No fue posible exportar las facturas.');
+      setError(caught instanceof Error ? caught.message : 'No fue posible descargar el estado de cuenta.');
     }
   };
 
@@ -83,11 +78,12 @@ export default function FacturasCliente() {
                <h1 className="text-xl md:text-2xl font-black text-slate-800 tracking-tight">Facturas</h1>
             </div>
             <button 
+              type="button"
               onClick={handleExport}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-50 text-emerald-600 rounded-xl text-[11px] font-black uppercase tracking-widest hover:bg-emerald-500 hover:text-white transition-all"
             >
                <FileSpreadsheet size={16} />
-               <span className="hidden md:inline">Exportar Excel</span>
+               <span className="hidden md:inline">Estado de cuenta PDF</span>
             </button>
           </div>
 
