@@ -64,20 +64,18 @@ export default function PedidoDetailPage() {
   }
 
   const steps = [
-    { label: 'Recibido', status: 'draft', icon: Clock },
+    { label: order.status === 'pending_approval' ? 'Por Aprobar' : 'Recibido', status: 'draft', icon: Clock },
     { label: 'Aprobado', status: 'approved', icon: CheckCircle2 },
-    { label: 'En Preparación', status: 'processing', icon: Package },
-    { label: 'En Camino', status: 'shipped', icon: Truck },
-    { label: 'Entregado', status: 'fulfilled', icon: CheckCircle2 },
+    { label: 'Procesado', status: 'fulfilled', icon: Package },
   ];
 
   const isRejected = order.status === 'rejected';
 
-  // Determinar el índice actual del paso basado en el status
+  // Determinar el índice actual basado en los estados reales del ERP (Pe / Ap / NU / Re)
   const getActiveStep = () => {
     if (order.status === 'draft' || order.status === 'pending_approval' || order.status === 'rejected') return 0;
     if (order.status === 'approved') return 1;
-    if (order.status === 'fulfilled') return 4;
+    if (order.status === 'fulfilled') return 2;
     return 0;
   };
 
@@ -104,21 +102,25 @@ export default function PedidoDetailPage() {
           <StatusBadge status={order.status} />
         </div>
 
-        {/* ─── Tracking Timeline (Premium Visual) ─── */}
+        {/* ─── Estado real del Pedido en ERP ─── */}
         <div className="bg-white rounded-[40px] p-8 shadow-xl shadow-slate-200/50 border border-slate-50 mb-6 mx-4 md:mx-0">
-          <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-10 flex items-center gap-2">
+          <h3 className="text-xs font-black text-slate-400 uppercase tracking-widest mb-8 flex items-center gap-2">
             <Truck size={14} className="text-brand-blue" />
-            Seguimiento de Entrega
+            Estado del Pedido
           </h3>
 
-          <div className="overflow-x-auto scrollbar-hide">
-            <div className="relative flex justify-between min-w-[500px] md:min-w-full">
+          {isRejected ? (
+            <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm font-bold text-red-700">
+              Este pedido fue rechazado o anulado. Si requiere asistencia, contacte a su vendedor asignado.
+            </div>
+          ) : (
+            <div className="relative flex justify-between px-2">
               {/* Background Line */}
-              <div className="absolute top-5 left-0 w-full h-[2px] bg-slate-100 z-0"></div>
+              <div className="absolute top-5 left-4 right-4 h-[2px] bg-slate-100 z-0"></div>
               {/* Active Progress Line */}
               <div 
-                className={`absolute top-5 left-0 h-[2px] z-0 transition-all duration-1000 ${isRejected ? 'bg-red-500' : 'bg-brand-blue'}`}
-                style={{ width: `${(activeStep / (steps.length - 1)) * 100}%` }}
+                className="absolute top-5 left-4 h-[2px] z-0 transition-all duration-1000 bg-brand-blue"
+                style={{ width: `calc(${(activeStep / (steps.length - 1)) * 100}% - ${activeStep === 0 ? '0px' : '2rem'})` }}
               ></div>
 
               {steps.map((step, idx) => {
@@ -130,19 +132,19 @@ export default function PedidoDetailPage() {
                   <div key={step.label} className="relative z-10 flex flex-col items-center gap-3">
                     <div className={`
                       w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-500 border-2
-                      ${isActive ? (isRejected ? 'bg-red-500 border-red-500 text-white shadow-lg shadow-red-500/30' : 'bg-brand-blue border-brand-blue text-white shadow-lg shadow-brand-blue/30') : 'bg-white border-slate-100 text-slate-300'}
-                      ${isCurrent ? (isRejected ? 'scale-110 ring-4 ring-red-500/10' : 'scale-110 ring-4 ring-brand-blue/10') : ''}
+                      ${isActive ? 'bg-brand-blue border-brand-blue text-white shadow-lg shadow-brand-blue/30' : 'bg-white border-slate-100 text-slate-300'}
+                      ${isCurrent ? 'scale-110 ring-4 ring-brand-blue/10' : ''}
                     `}>
                       <Icon size={18} />
                     </div>
-                    <span className={`text-[9px] font-black uppercase tracking-tight text-center max-w-[70px] ${isActive ? (isRejected ? 'text-red-600' : 'text-slate-800') : 'text-slate-300'}`}>
+                    <span className={`text-[10px] font-black uppercase tracking-tight text-center max-w-[84px] ${isActive ? 'text-slate-800' : 'text-slate-300'}`}>
                       {step.label}
                     </span>
                   </div>
                 );
               })}
             </div>
-          </div>
+          )}
         </div>
 
         {/* ─── Cards Grid ─── */}

@@ -82,7 +82,7 @@ const statusConfig: Record<string, { bg: string; text: string; border: string; d
     text: 'text-blue-600 dark:text-blue-300',
     border: 'border-blue-100 dark:border-blue-900',
     dot: 'bg-blue-500',
-    defaultLabel: 'Completado',
+    defaultLabel: 'Procesado',
   },
   overdue: {
     bg: 'bg-red-50 dark:bg-red-950/60',

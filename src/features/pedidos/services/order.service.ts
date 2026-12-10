@@ -25,12 +25,21 @@ type BackendCreateOrderPayload = {
 
 function mapEstatus(estatus?: string | null): OrderStatus {
   const map: Record<string, OrderStatus> = {
-    activo: 'draft',
-    procesado: 'approved',
-    pendiente: 'pending_approval',
+    activo: 'approved',
+    ac: 'approved',
+    ap: 'approved',
     aprobado: 'approved',
+    approved: 'approved',
+    pe: 'pending_approval',
+    pendiente: 'pending_approval',
+    pending: 'pending_approval',
+    re: 'rejected',
     anulado: 'rejected',
     rechazado: 'rejected',
+    rejected: 'rejected',
+    nu: 'fulfilled',
+    procesado: 'fulfilled',
+    procesado_erp: 'fulfilled',
     facturado: 'fulfilled',
   };
   return map[(estatus ?? '').trim().toLowerCase()] ?? 'draft';
