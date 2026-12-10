@@ -74,7 +74,7 @@ function App() {
                 <Route path="cliente/pedidos/:id" element={<PedidoDetailPage />} />
               </Route>
               <Route element={<ProtectedRoute requiredPermissions="catalog.read" />}>
-                <Route path="cliente/catalogo" element={<CatalogoPage readOnly />} />
+                <Route path="cliente/catalogo" element={<CatalogoPage readOnly hidePrices />} />
               </Route>
               <Route path="cliente/cartera" element={<AccountCliente />} />
               <Route element={<ProtectedRoute requiredPermissions="invoices.read" />}>

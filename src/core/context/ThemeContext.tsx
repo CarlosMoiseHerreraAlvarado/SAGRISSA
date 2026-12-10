@@ -2,21 +2,13 @@ import { useLayoutEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ThemeContext, type Theme } from './ThemeContextValue';
 
-const THEME_STORAGE_KEY = 'sagrissa_theme';
+const THEME_STORAGE_KEY = 'sagrissa_theme_pref';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
     try {
       const stored = localStorage.getItem(THEME_STORAGE_KEY);
       if (stored === 'dark' || stored === 'light') return stored;
-      const legacy = sessionStorage.getItem('sagrissa_prefs');
-      if (legacy) {
-        const parsed = JSON.parse(legacy);
-        if (parsed.darkMode) return 'dark';
-      }
-      if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        return 'dark';
-      }
     } catch {
       // Fallback
     }
@@ -31,18 +23,26 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       root.classList.remove('dark');
     }
     root.style.colorScheme = theme;
+  }, [theme]);
+
+  const persistTheme = (nextTheme: Theme) => {
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
+      localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
     } catch {
       // ignore
     }
-  }, [theme]);
+  };
 
   const toggleTheme = () => {
-    setThemeState(prev => (prev === 'light' ? 'dark' : 'light'));
+    setThemeState(prev => {
+      const next: Theme = prev === 'light' ? 'dark' : 'light';
+      persistTheme(next);
+      return next;
+    });
   };
 
   const setTheme = (newTheme: Theme) => {
+    persistTheme(newTheme);
     setThemeState(newTheme);
   };
 

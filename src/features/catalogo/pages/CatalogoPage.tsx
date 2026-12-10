@@ -49,12 +49,14 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const isGerente = user?.role === 'gerente';
   const isDirector = user?.role === 'director';
   const isPromotor = user?.role === 'promotor';
-  const effectiveHidePrices = hidePrices || isPromotor;
+  const isCliente = user?.role === 'cliente';
+  const effectiveHidePrices = hidePrices || isPromotor || isCliente;
   const isExecutive = isGerente || isDirector;
   // Promotor es solo lectura, pero sí debe filtrar por bodega/existencia y ver lotes.
-  // Cliente (readOnly, no promotor) mantiene el comportamiento sin filtros.
+  // Cliente solo consulta código, producto, familia y presentación (sin precios, existencias ni lotes).
   const canFilterInventory = !isExecutive && (!readOnly || isPromotor);
   const canFilterWarehouse = !readOnly || isExecutive || isPromotor;
+  const showWarehouseAndLots = !isCliente && !isExecutive;
   const [selectedCountry, setSelectedCountry] = useState<'Todos' | 'SV' | 'GT'>('Todos');
   const ownerId = user?.id ?? 'anonymous';
   
@@ -72,6 +74,10 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const [showFilters, setShowFilters] = useState(false);
   const [filterStock, setFilterStock] = useState<'all' | 'in' | 'out'>('all');
   const [viewingLotsProduct, setViewingLotsProduct] = useState<Product | null>(null);
+  const handleOpenLots = (product: Product) => {
+    if (isCliente) return;
+    setViewingLotsProduct(product);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -115,6 +121,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   }, []);
 
   useEffect(() => {
+    // Carga paginada del catálogo: el setState ocurre dentro del fetch.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchProductsPage(1, selectedCategory, debouncedSearch, false);
   }, [ownerId, selectedCategory, debouncedSearch, fetchProductsPage]);
 
@@ -141,8 +149,13 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
     return matchesSearch && matchesCategory && matchesWarehouse && matchesStock && matchesCountry;
   }), [canFilterInventory, canFilterWarehouse, filterStock, hasCountryMetadata, isDirector, products, searchTerm, selectedCategory, selectedCountry, selectedWarehouse]);
 
-  const tableColumns = (effectiveHidePrices ? 5 : 6) + (user?.country !== 'GT' ? 1 : 0) + (isDirector ? 3 : 0);
-  const isTableLayout = isExecutive || (readOnly && !isPromotor);
+  const tableColumns = isCliente
+    ? 4
+    : (effectiveHidePrices ? 5 : 6) +
+      (user?.country !== 'GT' ? 1 : 0) +
+      (showWarehouseAndLots ? 2 : 0) +
+      (isDirector ? 3 : 0);
+  const displayTotal = totalCount || products.length;
 
   const assignedWarehouses = useMemo(() => {
     const fromProducts = Array.from(new Set(products.map(p => p.warehouse).filter(Boolean)));
@@ -162,11 +175,11 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   }, [products, assignedWarehouses]);
 
   return (
-    <div className="flex min-h-screen w-full justify-center bg-white dark:bg-slate-950 pb-20 md:bg-transparent md:pb-0">
-      <div className="relative flex h-full w-full min-w-0 flex-col px-4 md:px-8 md:pt-4 xl:max-w-6xl">
+    <div className="flex h-full w-full justify-center overflow-hidden bg-white dark:bg-slate-950 md:bg-transparent">
+      <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden px-4 md:px-8 md:pt-4 xl:max-w-6xl">
         
-        {/* Header */}
-        <header className="z-40 flex flex-col gap-4 pb-2 pt-6 md:pt-0">
+        {/* Header estático: título, filtros y buscador no se mueven al scrollear productos */}
+        <header className="z-30 shrink-0 flex flex-col gap-2.5 md:gap-3.5 pb-3 pt-4 md:pt-0 bg-white dark:bg-slate-950 md:bg-transparent">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               {!isPromotor && (
@@ -184,7 +197,11 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   {readOnly ? 'Catálogo de productos' : 'Inventario & Catálogo'}
                 </h1>
                 <p className="text-[11px] font-black uppercase tracking-widest text-brand-blue">
-                  {readOnly ? `${products.length} productos disponibles` : `Existencias por Bodega (${products.length} productos)`}
+                  {isCliente
+                    ? `${displayTotal.toLocaleString('en-US')} productos en catálogo`
+                    : readOnly
+                      ? `${displayTotal.toLocaleString('en-US')} productos disponibles`
+                      : `Existencias por Bodega (${displayTotal.toLocaleString('en-US')} productos)`}
                 </p>
               </div>
             </div>
@@ -291,31 +308,34 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
         </header>
 
         {error && (
-          <p role="alert" className="z-10 mb-4 rounded-2xl border border-amber-200 bg-amber-50 dark:bg-amber-950/50 p-4 text-sm font-semibold text-amber-800 dark:text-amber-300">
+          <p role="alert" className="z-10 shrink-0 mb-3 rounded-2xl border border-amber-200 bg-amber-50 dark:bg-amber-950/50 p-3 text-sm font-semibold text-amber-800 dark:text-amber-300">
             {error}
           </p>
         )}
 
-        {/* Products Grid from Database */}
-        <div className="z-10 flex-1 overflow-y-auto pb-32 scrollbar-hide">
-          {isTableLayout && <div className="hidden overflow-x-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 scrollbar-hide md:block">
-            <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-              <thead className="bg-surface-soft text-[10px] font-black uppercase tracking-wider text-ink-muted dark:bg-slate-800">
+        {/* Área exclusiva de scroll para productos (lista unificada en todos los roles) */}
+        <div className="z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-3 md:pb-5">
+          {/* Vista Lista / Tabla en Desktop y Tablet (todos los roles) */}
+          <div className="hidden min-h-0 flex-1 overflow-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 md:block">
+            <table className={`w-full border-collapse text-left text-sm ${isCliente ? 'min-w-[560px]' : 'min-w-[820px]'}`}>
+              <thead className="sticky top-0 z-20 bg-surface-soft text-[10px] font-black uppercase tracking-wider text-ink-muted shadow-[0_1px_0_0_rgba(148,163,184,0.25)] dark:bg-slate-800">
                 <tr>
                   <th scope="col" className="px-4 py-3">Código</th>
                   <th scope="col" className="px-4 py-3">Producto</th>
-                  {isDirector && <th scope="col" className="px-4 py-3">Clase</th>}
+                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Clase</th>}
                   <th scope="col" className="px-4 py-3">Familia</th>
-                  {user?.country !== 'GT' && <th scope="col" className="px-4 py-3">División</th>}
+                  {!isCliente && user?.country !== 'GT' && <th scope="col" className="px-4 py-3">División</th>}
                   <th scope="col" className="px-4 py-3">Presentación</th>
+                  {showWarehouseAndLots && <th scope="col" className="px-4 py-3">Bodega</th>}
                   {!effectiveHidePrices && <th scope="col" className="px-4 py-3">Precio</th>}
-                  <th scope="col" className="px-4 py-3">Existencia</th>
-                  {isDirector && <th scope="col" className="px-4 py-3">Vencimiento</th>}
-                  {isDirector && <th scope="col" className="px-4 py-3">Estado</th>}
+                  {!isCliente && <th scope="col" className="px-4 py-3">Existencia</th>}
+                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Vencimiento</th>}
+                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Estado</th>}
+                  {showWarehouseAndLots && <th scope="col" className="px-4 py-3 text-right">Lotes</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border dark:divide-slate-800">
-                {loading ? Array.from({ length: 5 }, (_, idx) => (
+                {loading ? Array.from({ length: 6 }, (_, idx) => (
                   <tr key={idx}>
                     <td colSpan={tableColumns} className="px-4 py-3">
                       <Skeleton className="h-5 w-full" />
@@ -324,23 +344,28 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 )) : filtered.map(product => (
                   <tr
                     key={product.id}
-                    onClick={() => setViewingLotsProduct(product)}
-                    title="Clic para ver ficha y lotes del producto"
-                    className="cursor-pointer text-ink hover:bg-surface-soft/70 dark:text-white dark:hover:bg-slate-800/60 transition-colors"
+                    onClick={!isCliente ? () => handleOpenLots(product) : undefined}
+                    title={!isCliente ? 'Clic para ver ficha y lotes del producto' : undefined}
+                    className={`${!isCliente ? 'cursor-pointer ' : ''}text-ink hover:bg-surface-soft/70 dark:text-white dark:hover:bg-slate-800/60 transition-colors`}
                   >
                     <td className="whitespace-nowrap px-4 py-3 font-bold text-brand-blue">{product.sku}</td>
                     <td className="px-4 py-3">
                       <div className="font-bold">{product.name}</div>
-                      {product.description && <p className="mt-1 max-w-sm text-xs text-ink-muted">{product.description}</p>}
+                      {!isCliente && product.description && <p className="mt-0.5 max-w-sm text-xs text-ink-muted">{product.description}</p>}
                     </td>
-                    {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-ink-muted">{product.clase ?? '—'}</td>}
+                    {!isCliente && isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-ink-muted">{product.clase ?? '—'}</td>}
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.family}</td>
-                    {user?.country !== 'GT' && <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.division ?? '—'}</td>}
+                    {!isCliente && user?.country !== 'GT' && <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.division ?? '—'}</td>}
                     <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.presentation}</td>
+                    {showWarehouseAndLots && (
+                      <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-brand-blue">
+                        {product.warehouse || '—'}
+                      </td>
+                    )}
                     {!effectiveHidePrices && <td className="whitespace-nowrap px-4 py-3 font-bold">{formatMoney(product.price, product.pais || user?.country)}</td>}
-                    <td className="whitespace-nowrap px-4 py-3"><ProductStatus product={product} /></td>
-                    {isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
-                    {isDirector && (
+                    {!isCliente && <td className="whitespace-nowrap px-4 py-3"><ProductStatus product={product} /></td>}
+                    {!isCliente && isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
+                    {!isCliente && isDirector && (
                       <td className="whitespace-nowrap px-4 py-3">
                         {product.estadoVencimiento ? (
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
@@ -357,6 +382,20 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                         )}
                       </td>
                     )}
+                    {showWarehouseAndLots && (
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            handleOpenLots(product);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-surface-soft px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-brand-blue transition-colors hover:bg-brand-blue/10 dark:bg-slate-800 dark:hover:bg-brand-blue/20"
+                        >
+                          <Layers size={13} /> Lotes
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
                 {!loading && filtered.length === 0 && (
@@ -368,102 +407,11 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 )}
               </tbody>
             </table>
-          </div>}
-          <div className={`grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 ${isTableLayout ? 'md:hidden' : ''}`}>
-            {loading ? Array.from({ length: 6 }, (_, idx) => (
-              <div key={idx} className="p-4 rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex gap-4">
-                <Skeleton className="h-20 w-20 shrink-0 rounded-2xl" />
-                <div className="flex-1 space-y-2 py-1"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-3 w-1/2" /></div>
-              </div>
-            )) : error ? (
-              <div className="col-span-full">
-                <ErrorState message={error} onRetry={() => void fetchProductsPage(1, selectedCategory, debouncedSearch, false)} />
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl p-8">
-                <PackageOpen size={48} className="mx-auto mb-4 text-slate-300 dark:text-slate-600" />
-                <p className="font-bold text-slate-800 dark:text-white">Sin productos encontrados</p>
-                <p className="text-xs text-slate-400 mt-1">Pruebe seleccionando otra bodega o categoría.</p>
-              </div>
-            ) : filtered.map(product => (
-              <article 
-                key={product.id} 
-                className="group relative rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-card dark:shadow-card-dark transition-all hover:border-brand-blue/40 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <span className="px-2.5 py-0.5 bg-brand-blue/10 text-brand-blue rounded-full text-[10px] font-black uppercase tracking-wider">
-                      {product.sku}
-                    </span>
-                    <ProductStatus product={product} />
-                  </div>
-
-                  <h3 className="text-sm font-black text-slate-800 dark:text-white leading-tight">
-                    {product.name}
-                  </h3>
-                  
-                  {product.description && (
-                    <p className="text-xs text-slate-400 font-medium line-clamp-2 mt-1.5 leading-relaxed">
-                      {product.description}
-                    </p>
-                  )}
-
-                  {isDirector && (
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-                      {product.clase && (
-                        <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
-                          {product.clase}
-                        </span>
-                      )}
-                      <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
-                        Vence: {product.fechaVencimiento ?? '—'}
-                      </span>
-                      {product.estadoVencimiento && (
-                        <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
-                          product.estadoVencimiento === 'VENCIDO'
-                            ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
-                            : product.estadoVencimiento === 'POR VENCER'
-                            ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
-                            : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
-                        }`}>
-                          {product.estadoVencimiento}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="mt-4 pt-3 border-t border-surface-border dark:border-slate-800 flex items-center justify-between text-xs">
-                    {!effectiveHidePrices && (
-                      <div>
-                        <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
-                        <strong className="text-base font-black text-slate-800 dark:text-white">
-                          {formatMoney(product.price, product.pais || user?.country)}
-                        </strong>
-                      </div>
-                    )}
-                    <div className={effectiveHidePrices ? 'text-left' : 'text-right'}>
-                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Bodega</span>
-                      <span className="font-bold text-brand-blue">{product.warehouse}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Botón para ver ficha técnica */}
-                <div className="pt-4 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setViewingLotsProduct(product)}
-                    className="w-full py-2.5 bg-surface-soft dark:bg-slate-800 hover:bg-brand-blue/10 dark:hover:bg-brand-blue/20 text-brand-blue font-black text-[11px] uppercase tracking-wider rounded-2xl flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Layers size={14} /> Ver Existencias & Lotes
-                  </button>
-                </div>
-              </article>
-            ))}
           </div>
 
+          {/* Paginación compacta en Desktop/Tablet */}
           {!loading && !error && totalCount > 0 && (
-            <div className="mt-6 flex flex-col items-center gap-3 pb-4">
+            <div className="hidden shrink-0 items-center justify-between gap-3 pt-3 md:flex">
               <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
                 Mostrando {filtered.length} de {totalCount.toLocaleString('en-US')} productos
                 {products.length < totalCount ? ` (${products.length.toLocaleString('en-US')} cargados)` : ''}
@@ -473,7 +421,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   type="button"
                   onClick={handleLoadMore}
                   disabled={loadingMore}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand-blue/30 bg-brand-blue/10 px-4 py-2 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
                 >
                   {loadingMore && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                   {loadingMore
@@ -483,6 +431,131 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
               )}
             </div>
           )}
+
+          {/* Vista Lista compacta en Móvil (< md) */}
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-2 md:hidden">
+            {loading ? Array.from({ length: 6 }, (_, idx) => (
+              <div key={idx} className="p-4 rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-2">
+                <Skeleton className="h-4 w-1/3" />
+                <Skeleton className="h-4 w-3/4" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            )) : error ? (
+              <ErrorState message={error} onRetry={() => void fetchProductsPage(1, selectedCategory, debouncedSearch, false)} />
+            ) : filtered.length === 0 ? (
+              <div className="py-16 text-center bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl p-8">
+                <PackageOpen size={44} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                <p className="font-bold text-slate-800 dark:text-white">Sin productos encontrados</p>
+                <p className="text-xs text-slate-400 mt-1">Pruebe seleccionando otra bodega o categoría.</p>
+              </div>
+            ) : filtered.map(product => (
+              <article 
+                key={product.id} 
+                className="rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-all hover:border-brand-blue/40"
+              >
+                <div className="flex items-start justify-between gap-2 mb-1.5">
+                  <span className="px-2.5 py-0.5 bg-brand-blue/10 text-brand-blue rounded-full text-[10px] font-black uppercase tracking-wider">
+                    {product.sku}
+                  </span>
+                  {!isCliente && <ProductStatus product={product} />}
+                </div>
+
+                <h3 className="text-sm font-black text-slate-800 dark:text-white leading-tight">
+                  {product.name}
+                </h3>
+                
+                {!isCliente && product.description && (
+                  <p className="text-xs text-slate-400 font-medium line-clamp-2 mt-1 leading-relaxed">
+                    {product.description}
+                  </p>
+                )}
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    <strong className="font-bold text-slate-700 dark:text-slate-300">Familia:</strong> {product.family || '—'}
+                  </span>
+                  <span>
+                    <strong className="font-bold text-slate-700 dark:text-slate-300">Presentación:</strong> {product.presentation || '—'}
+                  </span>
+                </div>
+
+                {!isCliente && isDirector && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                    {product.clase && (
+                      <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
+                        {product.clase}
+                      </span>
+                    )}
+                    <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
+                      Vence: {product.fechaVencimiento ?? '—'}
+                    </span>
+                    {product.estadoVencimiento && (
+                      <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
+                        product.estadoVencimiento === 'VENCIDO'
+                          ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
+                          : product.estadoVencimiento === 'POR VENCER'
+                          ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-400'
+                          : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-400'
+                      }`}>
+                        {product.estadoVencimiento}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {!isCliente && (
+                  <div className="mt-3 pt-2.5 border-t border-surface-border dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-4">
+                      {!effectiveHidePrices && (
+                        <div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
+                          <strong className="text-sm font-black text-slate-800 dark:text-white">
+                            {formatMoney(product.price, product.pais || user?.country)}
+                          </strong>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-[9px] font-bold text-slate-400 uppercase block">Bodega</span>
+                        <span className="font-bold text-brand-blue">{product.warehouse || '—'}</span>
+                      </div>
+                    </div>
+
+                    {showWarehouseAndLots && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenLots(product)}
+                        className="shrink-0 px-3 py-2 bg-surface-soft dark:bg-slate-800 hover:bg-brand-blue/10 dark:hover:bg-brand-blue/20 text-brand-blue font-black text-[10px] uppercase tracking-wider rounded-xl flex items-center gap-1.5 transition-colors"
+                      >
+                        <Layers size={13} /> Existencias & Lotes
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+
+            {!loading && !error && totalCount > 0 && (
+              <div className="mt-3 flex flex-col items-center gap-2.5 pb-4">
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  Mostrando {filtered.length} de {totalCount.toLocaleString('en-US')} productos
+                  {products.length < totalCount ? ` (${products.length.toLocaleString('en-US')} cargados)` : ''}
+                </p>
+                {hasMore && (
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    disabled={loadingMore}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
+                  >
+                    {loadingMore && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                    {loadingMore
+                      ? 'Cargando más productos…'
+                      : `Cargar más productos (${(totalCount - products.length).toLocaleString('en-US')} restantes)`}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
       </div>
@@ -520,8 +593,8 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
         </div>
       </BottomSheet>}
 
-      {/* Modal de Ficha de Producto y Existencias desde BD */}
-      <BottomSheet
+      {/* Modal de Ficha de Producto y Existencias desde BD (solo Staff/Promotor, nunca Cliente) */}
+      {!isCliente && <BottomSheet
         open={Boolean(viewingLotsProduct)}
         title={`Ficha de Existencias`}
         onClose={() => setViewingLotsProduct(null)}
@@ -636,7 +709,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
           </div>
         )}
-      </BottomSheet>
+      </BottomSheet>}
 
     </div>
   );
