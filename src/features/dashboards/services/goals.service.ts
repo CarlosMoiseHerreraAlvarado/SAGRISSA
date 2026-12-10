@@ -163,8 +163,8 @@ export const goalsService = {
     });
     const query = `?${params.toString()}`;
     const [goalsRes, teamRes] = await Promise.all([
-      fetchApi<BackendDivisionResponse[] | { data: BackendDivisionResponse[] }>(`/goals${query}`).catch(() => []),
-      fetchApi<BackendTeamResponse[] | { data: BackendTeamResponse[] }>(`/team${query}`).catch(() => [])
+      fetchApi<BackendDivisionResponse[] | { data: BackendDivisionResponse[] }>(`/goals${query}`),
+      fetchApi<BackendTeamResponse[] | { data: BackendTeamResponse[] }>(`/team${query}`)
     ]);
 
     const rawDivisions = Array.isArray(goalsRes) ? goalsRes : Array.isArray(goalsRes?.data) ? goalsRes.data : [];

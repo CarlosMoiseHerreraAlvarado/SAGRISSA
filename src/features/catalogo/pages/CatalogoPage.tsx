@@ -367,7 +367,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     {!isCliente && isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
                     {!isCliente && isDirector && (
                       <td className="whitespace-nowrap px-4 py-3">
-                        {product.estadoVencimiento ? (
+                        {product.fechaVencimiento && product.estadoVencimiento ? (
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
                             product.estadoVencimiento === 'VENCIDO'
                               ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
@@ -489,7 +489,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     <span className="rounded-lg bg-surface-soft dark:bg-slate-800 px-2 py-0.5 text-ink-muted dark:text-slate-300">
                       Vence: {product.fechaVencimiento ?? '—'}
                     </span>
-                    {product.estadoVencimiento && (
+                    {product.fechaVencimiento && product.estadoVencimiento && (
                       <span className={`rounded-lg px-2 py-0.5 font-black uppercase tracking-wider ${
                         product.estadoVencimiento === 'VENCIDO'
                           ? 'bg-red-50 text-red-600 border border-red-200 dark:bg-red-950/60 dark:text-red-400'
@@ -681,7 +681,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     </strong>
                   </div>
                   <div>
-                    {viewingLotsProduct.estadoVencimiento ? (
+                    {viewingLotsProduct.fechaVencimiento && viewingLotsProduct.estadoVencimiento ? (
                       <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
                         viewingLotsProduct.estadoVencimiento === 'VENCIDO'
                           ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400'
@@ -692,7 +692,9 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                         ● {viewingLotsProduct.estadoVencimiento}
                       </span>
                     ) : (
-                      <span className="text-[10px] font-bold uppercase text-slate-400">Sin estado</span>
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                        No aplica
+                      </span>
                     )}
                   </div>
                 </div>

@@ -3,6 +3,7 @@ import { Loader2, Search } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
+import { ErrorState } from '../../../core/ui/ErrorState';
 import { formatGoalCurrency, goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function GerenteMetasPage() {
@@ -19,6 +20,8 @@ export default function GerenteMetasPage() {
   const [activeDivision, setActiveDivision] = useState<string>('all');
   const [data, setData] = useState<PeriodGoalData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [searchSeller, setSearchSeller] = useState('');
 
   const months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -26,11 +29,19 @@ export default function GerenteMetasPage() {
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
+    setError('');
     const label = periodType === 'mensual' ? selectedMonth : periodType === 'trimestral' ? selectedQuarter : 'Anual';
     goalsService.getPeriodGoalData(periodType, label, undefined, selectedCountry)
       .then(res => {
         if (active) setData(res);
+      })
+      .catch(caught => {
+        if (active) {
+          setData(null);
+          setError(caught instanceof Error ? caught.message : 'No fue posible cargar las metas del período.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -38,7 +49,7 @@ export default function GerenteMetasPage() {
     return () => {
       active = false;
     };
-  }, [periodType, selectedMonth, selectedQuarter, selectedCountry]);
+  }, [periodType, selectedMonth, selectedQuarter, selectedCountry, reloadKey]);
 
   const filteredDivisions = data?.divisions.filter(d => 
     activeDivision === 'all' || d.code === activeDivision
@@ -147,6 +158,8 @@ export default function GerenteMetasPage() {
             <Loader2 className="animate-spin text-brand-blue" size={32} />
             <p className="text-xs font-bold text-slate-400">Calculando metas de las 5 divisiones...</p>
           </div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey(prev => prev + 1)} />
         ) : data && (
           <>
             {/* Main KPI Summary Card (Matching PDF: Proyección vs Ventas vs Por Vender) */}

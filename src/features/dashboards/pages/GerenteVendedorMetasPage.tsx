@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, User, Calendar, Loader2 } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
+import { ErrorState } from '../../../core/ui/ErrorState';
 import { formatGoalCurrency, goalsService, type DivisionGoal, type SellerPerformance } from '../services/goals.service';
 
 const DIVISION_KEYS = ['AGR', 'IND', 'PRO', 'VET', 'TAL'] as const;
@@ -40,6 +41,8 @@ export default function GerenteVendedorMetasPage() {
             : 'SV';
 
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [seller, setSeller] = useState<SellerPerformance | null>(null);
   const [currency, setCurrency] = useState<'USD' | 'GTQ' | string>(sellerCountry === 'GT' ? 'GTQ' : 'USD');
   const [periods, setPeriods] = useState<PeriodBlock[]>([]);
@@ -50,6 +53,7 @@ export default function GerenteVendedorMetasPage() {
     async function loadData() {
       try {
         setLoading(true);
+        setError('');
         const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
         const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
 
@@ -121,7 +125,10 @@ export default function GerenteVendedorMetasPage() {
 
         if (isMounted) setPeriods(loadedPeriods);
       } catch (err) {
-        console.error('Error cargando metas del vendedor:', err);
+        if (isMounted) {
+          setPeriods([]);
+          setError(err instanceof Error ? err.message : 'No fue posible cargar las metas del vendedor.');
+        }
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -129,7 +136,7 @@ export default function GerenteVendedorMetasPage() {
 
     void loadData();
     return () => { isMounted = false; };
-  }, [id, sellerCountry]);
+  }, [id, sellerCountry, reloadKey]);
 
   const visiblePeriods = selectedView === 'all' 
     ? periods 
@@ -238,6 +245,8 @@ export default function GerenteVendedorMetasPage() {
               Cargando metas y desempeño...
             </p>
           </div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey(prev => prev + 1)} />
         ) : (
           visiblePeriods.map(period => {
             // Calcular máximo para escalar las barras de forma visual

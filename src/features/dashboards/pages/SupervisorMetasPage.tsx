@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
+import { ErrorState } from '../../../core/ui/ErrorState';
 import { formatGoalCurrency, goalsService, type PeriodGoalData } from '../services/goals.service';
 
 export default function SupervisorMetasPage() {
@@ -19,16 +20,26 @@ export default function SupervisorMetasPage() {
 
   const [data, setData] = useState<PeriodGoalData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
+    setError('');
     const currentMonth = new Intl.DateTimeFormat('es-SV', { month: 'long' }).format(new Date());
     const currentMonthLabel = currentMonth.charAt(0).toUpperCase() + currentMonth.slice(1);
 
     goalsService.getPeriodGoalData('mensual', currentMonthLabel, undefined, countryCode)
       .then(res => {
         if (active) setData(res);
+      })
+      .catch(caught => {
+        if (active) {
+          setData(null);
+          setError(caught instanceof Error ? caught.message : 'No fue posible cargar las metas del equipo.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -37,7 +48,7 @@ export default function SupervisorMetasPage() {
     return () => {
       active = false;
     };
-  }, [countryCode]);
+  }, [countryCode, reloadKey]);
 
   return (
     <MobilePage>
@@ -64,6 +75,8 @@ export default function SupervisorMetasPage() {
             <Loader2 className="animate-spin text-brand-blue" size={32} />
             <p className="text-xs font-bold text-slate-400">Cargando metas de supervisión...</p>
           </div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey(prev => prev + 1)} />
         ) : (
           <>
             {/* Global Progress Card */}
