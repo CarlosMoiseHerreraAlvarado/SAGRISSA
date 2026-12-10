@@ -14,6 +14,7 @@ interface AgingCardProps {
   title?: string;
   showTotal?: boolean;
   className?: string;
+  currencySymbol?: string;
 }
 
 export function AgingCard({
@@ -22,6 +23,7 @@ export function AgingCard({
   title = 'Antigüedad de Saldo',
   showTotal = true,
   className = '',
+  currencySymbol = '$',
 }: AgingCardProps) {
   const [animated, setAnimated] = useState(false);
 
@@ -91,7 +93,7 @@ export function AgingCard({
                   {item.range}
                 </span>
                 <span className="text-[12px] font-black text-slate-800 dark:text-white">
-                  ${item.amount.toLocaleString()}
+                  {currencySymbol}{Number(item.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
               <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full border border-slate-200/60 dark:border-slate-700/60 overflow-hidden">
@@ -119,7 +121,7 @@ export function AgingCard({
               Total
             </span>
             <span className="text-[15px] font-black text-brand-blue">
-              ${total.toLocaleString()}
+              {currencySymbol}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
         </div>

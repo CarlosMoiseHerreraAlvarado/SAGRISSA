@@ -6,6 +6,7 @@ import type { Order } from '../../../types';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { EmptyState } from '../../../core/ui/EmptyState';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 export default function PedidoDetailPage() {
   const { id } = useParams();
@@ -154,19 +155,22 @@ export default function PedidoDetailPage() {
               Artículos
             </h3>
             <div className="space-y-4">
-              {order.items.map((item, i) => (
-                <div key={i} className="flex justify-between items-center py-3 border-b border-slate-50 last:border-0">
-                  <div className="flex flex-col">
-                    <span className="text-[13px] font-black text-slate-800">{item.productName}</span>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase">{item.quantity} unidades x ${item.unitPrice.toFixed(2)}</span>
+              {(order.items ?? []).map((item, i) => {
+                const sym = getCurrencySymbol(order.customerId);
+                return (
+                  <div key={i} className="flex justify-between items-center py-3 border-b border-slate-50 last:border-0">
+                    <div className="flex flex-col">
+                      <span className="text-[13px] font-black text-slate-800">{item.productName}</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">{item.quantity} unidades x {sym}{(item.unitPrice ?? 0).toFixed(2)}</span>
+                    </div>
+                    <span className="font-black text-slate-800">{sym}{(item.totalPrice ?? 0).toFixed(2)}</span>
                   </div>
-                  <span className="font-black text-slate-800">${item.totalPrice.toFixed(2)}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="mt-8 pt-6 border-t-2 border-dashed border-slate-100 flex justify-between items-center">
               <span className="text-xs font-black text-slate-400 uppercase">Total Pedido</span>
-              <span className="text-xl font-black text-brand-blue">${order.totalAmount.toLocaleString()}</span>
+              <span className="text-xl font-black text-brand-blue">{getCurrencySymbol(order.customerId)}{(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>
           </div>
 

@@ -50,6 +50,14 @@ function getCustomerRealAddress(customer: CustomerAccount | null): string {
   return addr || city;
 }
 
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function NuevoPedidoPage() {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -88,7 +96,7 @@ export default function NuevoPedidoPage() {
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
 
   const [deliveryData, setDeliveryData] = useState({
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalTodayIso(),
     addressCode: '',
     address: '',
     deliveryType: 'Vehículo Propio' as 'Vehículo Propio' | 'Encomienda',
@@ -144,18 +152,19 @@ export default function NuevoPedidoPage() {
     return () => { active = false; };
   }, [selectedCustomer, step]);
 
-  // Precargar dirección real del cliente si existe y aún está vacía
+  // Precargar dirección real del cliente solo cuando cambia el cliente seleccionado (permite borrar/editar libremente)
   useEffect(() => {
     if (!selectedCustomer) return;
     const realAddr = getCustomerRealAddress(selectedCustomer);
-    if (realAddr && !deliveryData.address) {
-      setDeliveryData(prev => ({
+    setDeliveryData(prev => {
+      if (prev.address.trim() || !realAddr) return prev;
+      return {
         ...prev,
         addressCode: 'PRINCIPAL',
         address: realAddr
-      }));
-    }
-  }, [selectedCustomer, deliveryData.address]);
+      };
+    });
+  }, [selectedCustomer]);
 
   // Carga única al abrir en modo Edición o Replicación (no sobrescribe cambios al avanzar de paso)
   useEffect(() => {
@@ -255,7 +264,7 @@ export default function NuevoPedidoPage() {
         if (isEditing && item.unitPrice > 0 && Math.abs(effectivePrice - prod.price) > 0.004) {
           loadedOverrides[prod.id] = effectivePrice;
         } else if (!isEditing && Math.abs(prod.price - item.unitPrice) > 0.009) {
-          alerts.push(`Precio base actualizado en ${prod.sku}: $${item.unitPrice.toFixed(2)} → $${prod.price.toFixed(2)}`);
+          alerts.push(`Precio base actualizado en ${prod.sku}: ${getCurrencySymbol(orderData.customerId)}${item.unitPrice.toFixed(2)} → ${getCurrencySymbol(orderData.customerId)}${prod.price.toFixed(2)}`);
         }
 
         if (validQty > 0) {
@@ -288,8 +297,8 @@ export default function NuevoPedidoPage() {
 
       setDeliveryData({
         date: replicateId
-          ? new Date().toISOString().split('T')[0]
-          : (orderData.deliveryDate ? orderData.deliveryDate.split('T')[0] : new Date().toISOString().split('T')[0]),
+          ? getLocalTodayIso()
+          : (orderData.deliveryDate ? orderData.deliveryDate.split('T')[0] : getLocalTodayIso()),
         addressCode: cleanDeliveryAddr && addrFallback && cleanDeliveryAddr !== addrFallback ? 'PREV' : 'PRINCIPAL',
         address: cleanDeliveryAddr,
         deliveryType: orderData.observations?.includes('Encomienda') ? 'Encomienda' : 'Vehículo Propio',
@@ -633,7 +642,7 @@ export default function NuevoPedidoPage() {
                       <span className="font-black text-slate-700 dark:text-slate-200">{inv.number}</span>
                       <span className="text-slate-400 font-medium">{inv.date}</span>
                       <span className="font-black text-red-600 dark:text-red-400">
-                        Saldo: ${inv.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        Saldo: {currencySymbol}{inv.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                   ))}
@@ -684,11 +693,11 @@ export default function NuevoPedidoPage() {
                     <div className="text-left sm:text-right">
                       <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-400">Deuda / Saldo Créd.</span>
                       <span className="text-xs font-black text-red-600 dark:text-red-400">
-                        ${c.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {getCurrencySymbol(c.customerId)}{c.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </span>
                       <span className="text-xs font-bold text-slate-400"> / </span>
                       <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
-                        ${c.availableCredit.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {getCurrencySymbol(c.customerId)}{c.availableCredit.toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <button
@@ -778,13 +787,13 @@ export default function NuevoPedidoPage() {
             <div>
               <span className="text-[9px] font-bold uppercase text-slate-400 block">Total Deuda</span>
               <strong className="text-red-600 dark:text-red-400">
-                ${(selectedCustomer?.totalDebt ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                {currencySymbol}{(selectedCustomer?.totalDebt ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </strong>
             </div>
             <div>
               <span className="text-[9px] font-bold uppercase text-slate-400 block">Saldo Crédito</span>
               <strong className="text-emerald-600 dark:text-emerald-400">
-                ${(selectedCustomer?.availableCredit ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                {currencySymbol}{(selectedCustomer?.availableCredit ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
               </strong>
             </div>
             <button
@@ -890,7 +899,7 @@ export default function NuevoPedidoPage() {
                     {p.name}
                   </div>
                   <div className="mt-0.5 text-[11px] font-semibold text-slate-400">
-                    {p.presentation || 'UNIDAD'} · Precio Base: ${p.price.toFixed(2)}
+                    {p.presentation || 'UNIDAD'} · Precio Base: {currencySymbol}{p.price.toFixed(2)}
                   </div>
 
                   <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-end justify-between gap-3">
@@ -898,11 +907,11 @@ export default function NuevoPedidoPage() {
                       {canEditPrice ? (
                         <>
                           <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                            Precio Venta ($)
+                            Precio Venta ({currencySymbol})
                           </span>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 focus-within:border-[#00A9F4]">
-                              <span className="text-[11px] font-bold text-slate-400 mr-1">$</span>
+                              <span className="text-[11px] font-bold text-slate-400 mr-1">{currencySymbol}</span>
                               <input
                                 type="number"
                                 step="0.01"
@@ -943,10 +952,10 @@ export default function NuevoPedidoPage() {
                       ) : (
                         <>
                           <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                            Precio ($)
+                            Precio ({currencySymbol})
                           </span>
                           <span className="text-sm font-black text-slate-800 dark:text-slate-100">
-                            ${p.price.toFixed(2)}
+                            {currencySymbol}{p.price.toFixed(2)}
                           </span>
                         </>
                       )}
@@ -999,7 +1008,7 @@ export default function NuevoPedidoPage() {
                           Subtotal:
                         </span>
                         <span className="text-sm font-black text-[#00A9F4]">
-                          ${subtotal.toFixed(2)}
+                          {currencySymbol}{subtotal.toFixed(2)}
                         </span>
                       </div>
                       <button
@@ -1028,9 +1037,9 @@ export default function NuevoPedidoPage() {
                   <th scope="col" className="px-4 py-3">Código / Bodega</th>
                   <th scope="col" className="px-4 py-3">Producto</th>
                   <th scope="col" className="px-4 py-3 text-center">Existencia</th>
-                  <th scope="col" className="px-4 py-3 text-right">Precio Base ($)</th>
+                  <th scope="col" className="px-4 py-3 text-right">Precio Base ({currencySymbol})</th>
                   {canEditPrice && (
-                    <th scope="col" className="px-4 py-3 text-right">Precio Venta ($)</th>
+                    <th scope="col" className="px-4 py-3 text-right">Precio Venta ({currencySymbol})</th>
                   )}
                   <th scope="col" className="px-4 py-3 text-center">Cantidad</th>
                   <th scope="col" className="px-4 py-3 text-right">Subtotal</th>
@@ -1097,7 +1106,7 @@ export default function NuevoPedidoPage() {
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex flex-col items-end">
                             <span className="font-black text-xs text-slate-700 dark:text-slate-200">
-                              ${p.price.toFixed(2)}
+                              {currencySymbol}{p.price.toFixed(2)}
                             </span>
                             <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
                               Base
@@ -1108,7 +1117,7 @@ export default function NuevoPedidoPage() {
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <div className="flex flex-col items-end gap-1">
                               <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 focus-within:border-[#00A9F4]">
-                                <span className="text-[11px] font-bold text-slate-400 mr-1">$</span>
+                                <span className="text-[11px] font-bold text-slate-400 mr-1">{currencySymbol}</span>
                                 <input
                                   type="number"
                                   step="0.01"
@@ -1185,7 +1194,7 @@ export default function NuevoPedidoPage() {
                         <td className="whitespace-nowrap px-4 py-3 text-right font-black text-slate-800 dark:text-white">
                           {qty > 0 ? (
                             <div className="flex items-center justify-end gap-2">
-                              <span className="text-[#00A9F4]">${subtotal.toFixed(2)}</span>
+                              <span className="text-[#00A9F4]">{currencySymbol}{subtotal.toFixed(2)}</span>
                               <button
                                 type="button"
                                 aria-label={`Quitar ${p.name}`}
@@ -1196,7 +1205,7 @@ export default function NuevoPedidoPage() {
                               </button>
                             </div>
                           ) : (
-                            <span className="text-slate-400">$0.00</span>
+                            <span className="text-slate-400">{currencySymbol}0.00</span>
                           )}
                         </td>
                       </tr>
@@ -1229,7 +1238,7 @@ export default function NuevoPedidoPage() {
                 </span>
               </div>
               <span className="text-lg font-black text-[#00A9F4]">
-                ${cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {currencySymbol}{cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
             <button
@@ -1255,7 +1264,7 @@ export default function NuevoPedidoPage() {
           Total del Pedido ({cart.length} líneas · {cartTotalUnits} unidades)
         </p>
         <p className="text-3xl font-black tracking-tighter mb-4">
-          ${cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {currencySymbol}{cartTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </p>
         <div className="flex items-center gap-2">
           <User size={14} className="text-white/70" />
@@ -1371,9 +1380,9 @@ export default function NuevoPedidoPage() {
       <button
         type="button"
         onClick={() => setStep('resumen')}
-        disabled={loading || !deliveryData.date || !deliveryData.address}
+        disabled={loading || !deliveryData.date || !deliveryData.address.trim()}
         className={`w-full py-4 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg transition-all flex items-center justify-center gap-2 ${
-          loading || !deliveryData.date || !deliveryData.address
+          loading || !deliveryData.date || !deliveryData.address.trim()
             ? 'bg-slate-200 dark:bg-slate-800 text-slate-400'
             : 'bg-[#00A9F4] text-white hover:bg-brand-dark active:scale-95'
         }`}
@@ -1544,7 +1553,7 @@ export default function NuevoPedidoPage() {
                       </span>
                     </div>
                     <span className="text-sm font-black text-slate-900 dark:text-white shrink-0">
-                      ${lineSubtotal.toFixed(2)}
+                      {currencySymbol}{lineSubtotal.toFixed(2)}
                     </span>
                   </div>
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-snug">
@@ -1552,11 +1561,11 @@ export default function NuevoPedidoPage() {
                   </p>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
                     <span className="font-semibold text-slate-400">
-                      Base: ${item.product.price.toFixed(2)}
+                      Base: {currencySymbol}{item.product.price.toFixed(2)}
                     </span>
                     <div className="inline-flex items-center gap-1.5">
                       <span className="font-bold text-slate-600 dark:text-slate-300">
-                        Aplicado: ${item.customPrice.toFixed(2)}
+                        Aplicado: {currencySymbol}{item.customPrice.toFixed(2)}
                       </span>
                       {isPriceModified && (
                         <span
@@ -1585,9 +1594,9 @@ export default function NuevoPedidoPage() {
                   <th scope="col" className="px-4 py-2.5">Código</th>
                   <th scope="col" className="px-4 py-2.5">Descripción</th>
                   <th scope="col" className="px-4 py-2.5 text-center">Cantidad</th>
-                  <th scope="col" className="px-4 py-2.5 text-right">Precio Base ($)</th>
-                  <th scope="col" className="px-4 py-2.5 text-right">Precio Aplicado ($)</th>
-                  <th scope="col" className="px-4 py-2.5 text-right">Subtotal ($)</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Precio Base ({currencySymbol})</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Precio Aplicado ({currencySymbol})</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Subtotal ({currencySymbol})</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1604,12 +1613,12 @@ export default function NuevoPedidoPage() {
                       <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-white">{item.product.name}</td>
                       <td className="px-4 py-2.5 text-center font-black text-slate-800 dark:text-white">{item.quantity}</td>
                       <td className="px-4 py-2.5 text-right font-semibold text-slate-500">
-                        ${item.product.price.toFixed(2)}
+                        {currencySymbol}{item.product.price.toFixed(2)}
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <span className="font-black text-slate-800 dark:text-white">
-                            ${item.customPrice.toFixed(2)}
+                            {currencySymbol}{item.customPrice.toFixed(2)}
                           </span>
                           {isPriceModified && (
                             <span
@@ -1626,7 +1635,7 @@ export default function NuevoPedidoPage() {
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-right font-black text-slate-800 dark:text-white">
-                        ${(item.customPrice * item.quantity).toFixed(2)}
+                        {currencySymbol}{(item.customPrice * item.quantity).toFixed(2)}
                       </td>
                     </tr>
                   );
@@ -1640,16 +1649,16 @@ export default function NuevoPedidoPage() {
             <div className="w-full sm:ml-auto sm:max-w-xs space-y-1.5 text-xs">
               <div className="flex items-center justify-between font-semibold text-slate-500 dark:text-slate-400">
                 <span>Subtotal (Sin IVA)</span>
-                <span>${subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span>{currencySymbol}{subtotalSinIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
               <div className="flex items-center justify-between font-semibold text-slate-500 dark:text-slate-400">
                 <span>IVA ({taxPctLabel})</span>
-                <span>${ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                <span>{currencySymbol}{ivaAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               </div>
               <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-700 pt-2 text-sm font-black text-slate-900 dark:text-white">
                 <span>Total del Pedido (Con IVA)</span>
                 <span className="text-[#00A9F4]">
-                  ${totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {currencySymbol}{totalConIva.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>

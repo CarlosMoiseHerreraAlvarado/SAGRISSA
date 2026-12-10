@@ -87,9 +87,15 @@ function App() {
             {/* ─── Vendedor ─── */}
             <Route element={<ProtectedRoute allowedRoles={['vendedor']} requiredPermissions="orders.read" />}>
               <Route path="vendedor/home" element={<DashboardVendedor />} />
-              <Route path="vendedor/metas" element={<VendedorMetasPage />} />
-              <Route path="clientes" element={<ClientesAsignadosPage />} />
-              <Route path="cobros" element={<HistorialPagosPage />} />
+              <Route element={<ProtectedRoute requiredPermissions="goals.read" />}>
+                <Route path="vendedor/metas" element={<VendedorMetasPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermissions="customers.read" />}>
+                <Route path="clientes" element={<ClientesAsignadosPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermissions="collections.read" />}>
+                <Route path="cobros" element={<HistorialPagosPage />} />
+              </Route>
               <Route element={<ProtectedRoute requiredPermissions={['collections.read', 'collections.create']} />}>
                 <Route path="cobros/nuevo" element={<RegistroCobrosPage />} />
               </Route>
@@ -102,9 +108,9 @@ function App() {
               <Route element={<ProtectedRoute requiredPermissions="orders.create" />}>
                 <Route path="pedidos/nuevo" element={<NuevoPedidoPage />} />
               </Route>
-              <Route path="facturas/:id" element={<FacturaDetailCliente />} />
-
-
+              <Route element={<ProtectedRoute requiredPermissions="invoices.read" />}>
+                <Route path="facturas/:id" element={<FacturaDetailCliente />} />
+              </Route>
             </Route>
 
             {/* ─── Supervisor ─── */}
@@ -115,7 +121,9 @@ function App() {
               <Route element={<ProtectedRoute requiredPermissions="approvals.read" />}>
                 <Route path="supervisor/aprobaciones" element={<SupervisorApprovalsPage />} />
               </Route>
-              <Route path="supervisor/catalogo" element={<CatalogoPage readOnly />} />
+              <Route element={<ProtectedRoute requiredPermissions="catalog.read" />}>
+                <Route path="supervisor/catalogo" element={<CatalogoPage readOnly />} />
+              </Route>
             </Route>
 
 
@@ -125,9 +133,13 @@ function App() {
               <Route element={<ProtectedRoute requiredPermissions="approvals.read" />}>
                 <Route path="gerente/aprobaciones" element={<GerenteApprovalsPage />} />
               </Route>
-              <Route path="gerente/metas" element={<GerenteMetasPage />} />
-              <Route path="gerente/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
-              <Route path="gerente/catalogo" element={<CatalogoPage readOnly />} />
+              <Route element={<ProtectedRoute requiredPermissions="goals.read" />}>
+                <Route path="gerente/metas" element={<GerenteMetasPage />} />
+                <Route path="gerente/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermissions="catalog.read" />}>
+                <Route path="gerente/catalogo" element={<CatalogoPage readOnly />} />
+              </Route>
             </Route>
 
 
@@ -135,9 +147,13 @@ function App() {
             <Route element={<ProtectedRoute allowedRoles={['director']} requiredPermissions="analytics.read" />}>
               <Route path="director/home" element={<DashboardDirector />} />
               <Route path="director/analytics" element={<DirectorAnalyticsPage />} />
-              <Route path="director/metas" element={<GerenteMetasPage />} />
-              <Route path="director/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
-              <Route path="director/catalogo" element={<CatalogoPage readOnly />} />
+              <Route element={<ProtectedRoute requiredPermissions="goals.read" />}>
+                <Route path="director/metas" element={<GerenteMetasPage />} />
+                <Route path="director/metas/vendedor/:id" element={<GerenteVendedorMetasPage />} />
+              </Route>
+              <Route element={<ProtectedRoute requiredPermissions="catalog.read" />}>
+                <Route path="director/catalogo" element={<CatalogoPage readOnly />} />
+              </Route>
             </Route>
 
 

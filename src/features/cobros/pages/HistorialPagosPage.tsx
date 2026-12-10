@@ -6,11 +6,14 @@ import { ListCard, ListCardHeader, ListCardFooter } from '../../../core/ui/ListC
 import { SkeletonListItem } from '../../../core/ui/Skeleton';
 import { ErrorState } from '../../../core/ui/ErrorState';
 import { APP_ROUTES } from '../../../core/routing/routes';
+import { useAuth } from '../../../core/hooks/useAuth';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 interface HistorialPagosPageProps { readOnly?: boolean; }
 
 export default function HistorialPagosPage({ readOnly = false }: HistorialPagosPageProps) {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -31,9 +34,9 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
     return Landmark;
   };
 
-  const filtered = payments.filter(p => 
-    p.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    p.customerName.toLowerCase().includes(searchTerm.toLowerCase())
+  const filtered = payments.filter(p =>
+    (p.invoiceNumber || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (p.customerName || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -93,9 +96,10 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
                   : payment.status === 'pending'
                     ? { label: 'Pendiente', cls: 'bg-amber-50 text-amber-700 border-amber-100', dot: 'bg-amber-500' }
                     : { label: 'Aplicado', cls: 'bg-emerald-50 text-emerald-600 border-emerald-100', dot: 'bg-emerald-500' };
-                const symbol = (payment.customerName || '').toUpperCase().startsWith('GT') ? 'Q' : '$';
+                const paymentRecord = payment as PaymentRecord & { codCliente?: string; customerId?: string };
+                const symbol = getCurrencySymbol(paymentRecord.codCliente || paymentRecord.customerId || user?.country);
                 return (
-                  <ListCard key={payment.id} onClick={() => {}}>
+                  <ListCard key={payment.id}>
                     <ListCardHeader 
                       title={payment.invoiceNumber}
                       badge={

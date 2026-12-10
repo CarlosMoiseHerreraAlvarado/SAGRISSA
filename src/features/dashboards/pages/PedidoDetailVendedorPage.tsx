@@ -7,6 +7,7 @@ import { Skeleton } from '../../../core/ui/Skeleton';
 import { EmptyState } from '../../../core/ui/EmptyState';
 import { orderService } from '../../pedidos/services/order.service';
 import type { Order } from '../../../types';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 export default function PedidoDetailVendedorPage() {
   const { id } = useParams();
@@ -14,6 +15,7 @@ export default function PedidoDetailVendedorPage() {
   const [loading, setLoading] = useState(Boolean(id));
   const [error, setError] = useState(id ? '' : 'Pedido no especificado.');
   const [order, setOrder] = useState<Order | null>(null);
+  const [shareFeedback, setShareFeedback] = useState('');
   useEffect(() => {
     if (!id) return;
 
@@ -57,6 +59,25 @@ export default function PedidoDetailVendedorPage() {
     );
   }
 
+  const symbol = getCurrencySymbol(order.customerId);
+
+  const handleShare = async () => {
+    const summary = `Pedido ${order.orderNumber} · ${order.customerName} · Total: ${symbol}${(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `Pedido ${order.orderNumber}`, text: summary });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(summary);
+        setShareFeedback('Resumen copiado');
+        window.setTimeout(() => setShareFeedback(''), 2500);
+      }
+    } catch {
+      // Usuario canceló o sin permisos de portapapeles
+    }
+  };
+
   return (
     <MobilePage>
       <header className="relative z-10 flex items-center justify-between px-6 pb-6 pt-16 md:px-0 md:pt-0">
@@ -66,7 +87,9 @@ export default function PedidoDetailVendedorPage() {
           </button>
           <div>
             <h1 className="text-xl font-black tracking-tight text-slate-800 dark:text-white md:text-2xl">{order.orderNumber}</h1>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[#00A9F4]">Detalle del pedido</p>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-[#00A9F4]">
+              {shareFeedback || 'Detalle del pedido'}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -78,10 +101,22 @@ export default function PedidoDetailVendedorPage() {
           >
             <Copy size={16} /> Replicar
           </button>
-          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300" aria-label="Imprimir pedido">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors"
+            aria-label="Imprimir pedido"
+            title="Imprimir pedido"
+          >
             <Printer aria-hidden="true" size={20} className="mx-auto" />
           </button>
-          <button type="button" className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300" aria-label="Compartir pedido">
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors"
+            aria-label="Compartir pedido"
+            title="Compartir resumen del pedido"
+          >
             <Share2 aria-hidden="true" size={20} className="mx-auto" />
           </button>
         </div>
@@ -98,7 +133,9 @@ export default function PedidoDetailVendedorPage() {
             </div>
             <div className="text-right">
               <p className="mb-1 text-[10px] font-bold uppercase text-slate-400">Monto total</p>
-              <p className="text-2xl font-black text-slate-800 dark:text-white">${order.totalAmount.toLocaleString()}</p>
+              <p className="text-2xl font-black text-slate-800 dark:text-white">
+                {symbol}{(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </p>
             </div>
           </div>
 
@@ -127,10 +164,10 @@ export default function PedidoDetailVendedorPage() {
                   <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-300 dark:text-slate-500"><Package size={20} /></div>
                   <div>
                     <p className="text-sm font-black text-slate-800 dark:text-white">{item.productName}</p>
-                    <p className="text-[11px] font-bold uppercase text-slate-400">{item.quantity} unidades · ${item.unitPrice.toFixed(2)}</p>
+                    <p className="text-[11px] font-bold uppercase text-slate-400">{item.quantity} unidades · {symbol}{(item.unitPrice ?? 0).toFixed(2)}</p>
                   </div>
                 </div>
-                <p className="text-sm font-black text-slate-700 dark:text-slate-200">${item.totalPrice.toLocaleString()}</p>
+                <p className="text-sm font-black text-slate-700 dark:text-slate-200">{symbol}{(item.totalPrice ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
               </div>
             ))}
           </div>

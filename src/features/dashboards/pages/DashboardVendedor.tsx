@@ -66,7 +66,7 @@ export default function DashboardVendedor() {
         {/* ─── Header (Oculto en Desktop) ─── */}
         <div className="px-8 pt-16 pb-8 z-10 md:hidden">
           <h2 className="text-[#00A9F4] font-bold text-[11px] uppercase tracking-[0.2em] mb-1">Vendedor Principal</h2>
-          <h1 className="text-2xl font-black text-slate-800 dark:text-white tracking-tight">Hola, {user?.name.split(' ')[0]}</h1>
+          <h1 className="text-2xl font-black text-slate-800 dark:text-white tracking-tight">Hola, {user?.name?.split(' ')[0] ?? ''}</h1>
         </div>
 
         {/* ─── Scrollable Content ─── */}

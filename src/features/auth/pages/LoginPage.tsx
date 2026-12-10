@@ -145,8 +145,12 @@ export default function LoginPage() {
         signal: AbortSignal.timeout(30000),
       });
       const response = normalizeLoginResponse(rawResponse);
+      const authToken = (response.accessToken ?? response.token ?? '').trim();
+      if (!authToken) {
+        throw new Error('La respuesta de autenticación no incluyó un token válido. Intente nuevamente.');
+      }
       const nextUser = buildUser(response, cleanDui);
-      login(nextUser, response.accessToken ?? response.token, response.expiresAt);
+      login(nextUser, authToken, response.expiresAt);
       trackEvent('auth.login.success', { role: nextUser.role });
       navigate(DEFAULT_ROUTES[nextUser.role] ?? '/app/config', { replace: true });
     } catch (caught: unknown) {

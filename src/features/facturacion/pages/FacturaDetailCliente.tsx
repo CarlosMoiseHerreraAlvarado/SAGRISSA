@@ -143,24 +143,27 @@ export default function FacturaDetailCliente() {
                   </div>
                 ) : (
                   <>
-                    {invoice.items.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-5 flex flex-col gap-3 border-b border-slate-50"
-                      >
-                        <p className="font-bold text-slate-700 text-[12px] pr-8">
-                          {item.name}
-                        </p>
-                        <div className="flex justify-between items-center">
-                          <span className="text-[11px] font-black text-brand-blue bg-blue-50 px-2 py-1 rounded-md">
-                            {item.quantity} UNIDADES
-                          </span>
-                          <span className="font-black text-sm text-slate-800">
-                            ${(item.price * item.quantity).toLocaleString()}
-                          </span>
+                    {(invoice.items ?? []).map((item, idx) => {
+                      const invSym = (invoice.customer?.id || user?.country || '').toUpperCase().startsWith('GT') ? 'Q' : '$';
+                      return (
+                        <div
+                          key={idx}
+                          className="p-5 flex flex-col gap-3 border-b border-slate-50"
+                        >
+                          <p className="font-bold text-slate-700 text-[12px] pr-8">
+                            {item.name}
+                          </p>
+                          <div className="flex justify-between items-center">
+                            <span className="text-[11px] font-black text-brand-blue bg-blue-50 px-2 py-1 rounded-md">
+                              {item.quantity} UNIDADES
+                            </span>
+                            <span className="font-black text-sm text-slate-800">
+                              {invSym}{(Number(item.price ?? 0) * Number(item.quantity ?? 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     {/* Credit Notes Section */}
                     {invoice.creditNotes && invoice.creditNotes.length > 0 && (
@@ -169,15 +172,18 @@ export default function FacturaDetailCliente() {
                           <Receipt size={14} />
                           Notas de Crédito Aplicadas
                         </p>
-                        {invoice.creditNotes.map(nc => (
-                          <div key={nc.id} className="flex justify-between items-center mb-2 last:mb-0">
-                            <div className="flex flex-col">
-                              <span className="text-[11px] font-black text-slate-700">{nc.number}</span>
-                              <span className="text-[10px] font-medium text-slate-400">{nc.reason}</span>
+                        {invoice.creditNotes.map(nc => {
+                          const invSym = (invoice.customer?.id || user?.country || '').toUpperCase().startsWith('GT') ? 'Q' : '$';
+                          return (
+                            <div key={nc.id} className="flex justify-between items-center mb-2 last:mb-0">
+                              <div className="flex flex-col">
+                                <span className="text-[11px] font-black text-slate-700">{nc.number}</span>
+                                <span className="text-[10px] font-medium text-slate-400">{nc.reason}</span>
+                              </div>
+                              <span className="font-black text-sm text-orange-600">-{invSym}{Number(nc.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             </div>
-                            <span className="font-black text-sm text-orange-600">-${nc.amount.toLocaleString()}</span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </>
@@ -186,7 +192,10 @@ export default function FacturaDetailCliente() {
                 <div className="bg-slate-800 p-6 flex justify-between items-center text-white">
                   <div className="flex flex-col">
                     <span className="text-[10px] font-black uppercase tracking-widest opacity-60">Total Facturado</span>
-                    <span className="text-xl font-black">${invoice?.total.toLocaleString()}</span>
+                    <span className="text-xl font-black">
+                      {((invoice?.customer?.id || user?.country || '').toUpperCase().startsWith('GT') ? 'Q' : '$')}
+                      {Number(invoice?.total ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
                   </div>
                   {invoice && (
                     <div className="h-10 w-10 bg-white/10 rounded-xl flex items-center justify-center">
@@ -215,7 +224,7 @@ export default function FacturaDetailCliente() {
                         <Skeleton width="180px" height={14} className="mt-1" />
                       ) : (
                         <p className="text-[13px] font-bold text-slate-700 leading-tight">
-                          {invoice.delivery.address}
+                          {invoice.delivery?.address || 'Dirección no registrada'}
                         </p>
                       )}
                     </div>

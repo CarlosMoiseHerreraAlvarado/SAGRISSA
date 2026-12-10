@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { 
   ArrowLeft, 
   Filter, 
+  Loader2,
   PackageOpen, 
   Search,
   Warehouse,
@@ -26,7 +27,8 @@ interface CatalogoPageProps {
   hidePrices?: boolean;
 }
 
-const categories = ['Todos', 'Agrícola', 'Veterinaria', 'Industrial y Servicios', 'Proyectos', 'Talleres'];
+const categories = ['Todos', 'Agrícola', 'Veterinaria', 'Industrial y Servicios', 'Proyectos', 'Talleres', 'General'];
+const CATALOG_PAGE_SIZE = 120;
 
 function ProductStatus({ product }: { product: Product }) {
   if (product.syncStatus === 'pending' || product.queuedOffline) {
@@ -57,34 +59,75 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const ownerId = user?.id ?? 'anonymous';
   
   const [products, setProducts] = useState<Product[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [selectedWarehouse, setSelectedWarehouse] = useState('Todos');
   const [showFilters, setShowFilters] = useState(false);
   const [filterStock, setFilterStock] = useState<'all' | 'in' | 'out'>('all');
   const [viewingLotsProduct, setViewingLotsProduct] = useState<Product | null>(null);
 
-  const fetchProducts = async (cat?: string) => {
-    setLoading(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchTerm.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  const fetchProductsPage = useCallback(async (page: number, cat: string, query: string, append: boolean) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError('');
     try {
-      const data = await catalogService.getProducts(cat);
-      setProducts(data);
+      const result = await catalogService.getProductsPage({
+        pageNumber: page,
+        pageSize: CATALOG_PAGE_SIZE,
+        familia: cat,
+        query: query || undefined,
+      });
+      setProducts(prev => {
+        if (!append) return result.items;
+        const map = new Map<string, Product>();
+        for (const item of prev) map.set(item.id, item);
+        for (const item of result.items) map.set(item.id, item);
+        return Array.from(map.values());
+      });
+      setTotalCount(result.totalCount);
+      setPageNumber(result.pageNumber);
+      setHasMore(result.hasMore);
     } catch (caught) {
-      setProducts([]);
+      if (!append) {
+        setProducts([]);
+        setTotalCount(0);
+        setHasMore(false);
+      }
       setError(caught instanceof Error ? caught.message : 'No fue posible cargar el catálogo de productos.');
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    // Carga inicial del catálogo: el setState ocurre dentro del fetch.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchProducts(selectedCategory);
-  }, [ownerId, selectedCategory]);
+    void fetchProductsPage(1, selectedCategory, debouncedSearch, false);
+  }, [ownerId, selectedCategory, debouncedSearch, fetchProductsPage]);
+
+  useEffect(() => {
+    if (user?.isOfflineCapable) {
+      catalogService.prefetchCatalogForOffline();
+    }
+  }, [ownerId, user?.isOfflineCapable]);
+
+  const handleLoadMore = () => {
+    if (loadingMore || !hasMore) return;
+    void fetchProductsPage(pageNumber + 1, selectedCategory, debouncedSearch, true);
+  };
 
   const hasCountryMetadata = useMemo(() => products.some(p => Boolean(p.pais)), [products]);
 
@@ -279,7 +322,12 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     </td>
                   </tr>
                 )) : filtered.map(product => (
-                  <tr key={product.id} className="text-ink hover:bg-surface-soft/70 dark:text-white dark:hover:bg-slate-800/60 transition-colors">
+                  <tr
+                    key={product.id}
+                    onClick={() => setViewingLotsProduct(product)}
+                    title="Clic para ver ficha y lotes del producto"
+                    className="cursor-pointer text-ink hover:bg-surface-soft/70 dark:text-white dark:hover:bg-slate-800/60 transition-colors"
+                  >
                     <td className="whitespace-nowrap px-4 py-3 font-bold text-brand-blue">{product.sku}</td>
                     <td className="px-4 py-3">
                       <div className="font-bold">{product.name}</div>
@@ -329,7 +377,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
               </div>
             )) : error ? (
               <div className="col-span-full">
-                <ErrorState message={error} onRetry={() => void fetchProducts(selectedCategory)} />
+                <ErrorState message={error} onRetry={() => void fetchProductsPage(1, selectedCategory, debouncedSearch, false)} />
               </div>
             ) : filtered.length === 0 ? (
               <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl p-8">
@@ -413,6 +461,28 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
               </article>
             ))}
           </div>
+
+          {!loading && !error && totalCount > 0 && (
+            <div className="mt-6 flex flex-col items-center gap-3 pb-4">
+              <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                Mostrando {filtered.length} de {totalCount.toLocaleString('en-US')} productos
+                {products.length < totalCount ? ` (${products.length.toLocaleString('en-US')} cargados)` : ''}
+              </p>
+              {hasMore && (
+                <button
+                  type="button"
+                  onClick={handleLoadMore}
+                  disabled={loadingMore}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
+                >
+                  {loadingMore && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                  {loadingMore
+                    ? 'Cargando más productos…'
+                    : `Cargar más productos (${(totalCount - products.length).toLocaleString('en-US')} restantes)`}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
       </div>

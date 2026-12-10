@@ -42,7 +42,82 @@ function mapProducto(product: BackendProducto): Product {
   };
 }
 
-type PagedApiResponse<T> = { items?: T[] };
+type PagedApiResponse<T> = {
+  items?: T[];
+  pageNumber?: number;
+  pageSize?: number;
+  totalCount?: number;
+};
+
+export interface ProductPageResult {
+  items: Product[];
+  pageNumber: number;
+  pageSize: number;
+  totalCount: number;
+  hasMore: boolean;
+  fromCache: boolean;
+}
+
+export interface ProductQueryParams {
+  pageNumber?: number;
+  pageSize?: number;
+  familia?: string;
+  query?: string;
+}
+
+const FULL_CATALOG_PAGE_SIZE = 1000;
+const MAX_CATALOG_PAGES = 25;
+const MEMORY_CACHE_TTL_MS = 60_000;
+
+let fullCatalogMemoryCache: { ownerId: string; timestamp: number; items: Product[] } | null = null;
+let prefetchInFlight: Promise<void> | null = null;
+
+function dedupeProducts(products: Product[]): Product[] {
+  const seen = new Map<string, Product>();
+  for (const product of products) {
+    seen.set(product.id, product);
+  }
+  return Array.from(seen.values());
+}
+
+function buildProductUrl(pageNumber: number, pageSize: number, familia?: string, query?: string): string {
+  const params = new URLSearchParams();
+  params.set('pageNumber', String(pageNumber));
+  params.set('pageSize', String(pageSize));
+  if (familia && familia !== 'Todos') params.set('familia', familia);
+  const trimmedQuery = query?.trim();
+  if (trimmedQuery) params.set('query', trimmedQuery);
+  return `${API_ENDPOINTS.productos}?${params.toString()}`;
+}
+
+function parsePagedResponse(
+  response: BackendProducto[] | PagedApiResponse<BackendProducto> | null,
+  pageNumber: number,
+  pageSize: number
+): { items: Product[]; totalCount: number } {
+  if (Array.isArray(response)) {
+    const items = response.map(mapProducto);
+    return { items, totalCount: items.length };
+  }
+  const items = Array.isArray(response?.items) ? response.items.map(mapProducto) : [];
+  const totalCount = typeof response?.totalCount === 'number' && Number.isFinite(response.totalCount)
+    ? response.totalCount
+    : items.length;
+  return { items, totalCount: Math.max(totalCount, (pageNumber - 1) * pageSize + items.length) };
+}
+
+function filterProductsLocally(products: Product[], familia?: string, query?: string): Product[] {
+  const q = query?.trim().toLowerCase() ?? '';
+  return products.filter(p => {
+    const matchesFam = !familia || familia === 'Todos' || p.family === familia;
+    const matchesQuery =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.sku.toLowerCase().includes(q) ||
+      p.description.toLowerCase().includes(q);
+    return matchesFam && matchesQuery;
+  });
+}
 type CatalogApiResponse = Partial<Product> & {
   codigo?: string;
   nombre?: string;
@@ -89,30 +164,154 @@ function toBackendProduct(product: Partial<Product>) {
 }
 
 export const catalogService = {
-  async getProducts(familia?: string): Promise<Product[]> {
+  async getProductsPage({
+    pageNumber = 1,
+    pageSize = 120,
+    familia,
+    query,
+  }: ProductQueryParams = {}): Promise<ProductPageResult> {
     const ownerId = syncService.getCurrentOwnerId();
+    const safePage = Math.max(1, pageNumber);
+    const safeSize = Math.min(FULL_CATALOG_PAGE_SIZE, Math.max(1, pageSize));
+
+    const serveFromLocalCache = async (): Promise<ProductPageResult | null> => {
+      const local = await syncService.getCatalogLocally(ownerId);
+      if (local.length === 0) return null;
+      const filtered = filterProductsLocally(local, familia, query);
+      const start = (safePage - 1) * safeSize;
+      const pageItems = filtered.slice(start, start + safeSize);
+      return {
+        items: pageItems,
+        pageNumber: safePage,
+        pageSize: safeSize,
+        totalCount: filtered.length,
+        hasMore: start + pageItems.length < filtered.length,
+        fromCache: true,
+      };
+    };
+
+    if (!navigator.onLine) {
+      const cached = await serveFromLocalCache();
+      if (cached) return cached;
+      throw new Error('Sin conexión y sin catálogo guardado localmente. Conéctese a Internet al menos una vez para cargar los productos.');
+    }
+
     try {
-      const query = familia && familia !== 'Todos' ? `&familia=${encodeURIComponent(familia)}` : '';
       const response = await fetchApi<BackendProducto[] | PagedApiResponse<BackendProducto> | null>(
-        `${API_ENDPOINTS.productos}?pageNumber=1&pageSize=500${query}`
+        buildProductUrl(safePage, safeSize, familia, query)
       );
-      const raw = Array.isArray(response) ? response : response?.items ?? [];
-      const products = raw.map(mapProducto);
-      if (!query && products.length > 0) {
-        await syncService.saveCatalogLocally(products, ownerId);
+      const { items, totalCount } = parsePagedResponse(response, safePage, safeSize);
+      const loadedUpTo = (safePage - 1) * safeSize + items.length;
+      const hasMore = loadedUpTo < totalCount && items.length > 0;
+      return {
+        items,
+        pageNumber: safePage,
+        pageSize: safeSize,
+        totalCount,
+        hasMore,
+        fromCache: false,
+      };
+    } catch (caught) {
+      if (!navigator.onLine || caught instanceof TypeError) {
+        const cached = await serveFromLocalCache();
+        if (cached) return cached;
       }
-      return products;
+      throw caught;
+    }
+  },
+
+  async getProducts(familia?: string, query?: string): Promise<Product[]> {
+    const ownerId = syncService.getCurrentOwnerId();
+    const isFullUnfiltered = (!familia || familia === 'Todos') && !query?.trim();
+
+    if (
+      isFullUnfiltered &&
+      fullCatalogMemoryCache &&
+      fullCatalogMemoryCache.ownerId === ownerId &&
+      Date.now() - fullCatalogMemoryCache.timestamp < MEMORY_CACHE_TTL_MS
+    ) {
+      return fullCatalogMemoryCache.items;
+    }
+
+    try {
+      // Si hay búsqueda específica, el servidor filtra en SQL sobre todo el catálogo
+      if (query?.trim()) {
+        const page = await catalogService.getProductsPage({
+          pageNumber: 1,
+          pageSize: 500,
+          familia,
+          query,
+        });
+        return page.items;
+      }
+
+      // Carga paginada completa (en bloques de 1000) para nunca cortar catálogos grandes en 500
+      const firstPage = await catalogService.getProductsPage({
+        pageNumber: 1,
+        pageSize: FULL_CATALOG_PAGE_SIZE,
+        familia,
+      });
+
+      const allItems = [...firstPage.items];
+      const totalPages = Math.min(
+        MAX_CATALOG_PAGES,
+        Math.ceil(firstPage.totalCount / FULL_CATALOG_PAGE_SIZE)
+      );
+
+      // Descargar páginas restantes en lotes controlados de 3 para no saturar SQL Server
+      for (let pageStart = 2; pageStart <= totalPages; pageStart += 3) {
+        const batchPages: number[] = [];
+        for (let p = pageStart; p < pageStart + 3 && p <= totalPages; p += 1) {
+          batchPages.push(p);
+        }
+        const batchResults = await Promise.all(
+          batchPages.map(p =>
+            catalogService.getProductsPage({
+              pageNumber: p,
+              pageSize: FULL_CATALOG_PAGE_SIZE,
+              familia,
+            })
+          )
+        );
+        for (const res of batchResults) {
+          allItems.push(...res.items);
+        }
+      }
+
+      const deduped = dedupeProducts(allItems);
+      if (isFullUnfiltered && deduped.length > 0) {
+        fullCatalogMemoryCache = { ownerId, timestamp: Date.now(), items: deduped };
+        await syncService.saveCatalogLocally(deduped, ownerId);
+      }
+      return deduped;
     } catch (caught) {
       if (!navigator.onLine) {
         const local = await syncService.getCatalogLocally(ownerId);
         if (local.length > 0) {
-          return familia && familia !== 'Todos'
-            ? local.filter(p => p.family === familia)
-            : local;
+          return filterProductsLocally(local, familia, query);
         }
       }
       throw caught;
     }
+  },
+
+  prefetchCatalogForOffline(): void {
+    if (!navigator.onLine || prefetchInFlight) return;
+    const ownerId = syncService.getCurrentOwnerId();
+    if (
+      fullCatalogMemoryCache &&
+      fullCatalogMemoryCache.ownerId === ownerId &&
+      Date.now() - fullCatalogMemoryCache.timestamp < MEMORY_CACHE_TTL_MS
+    ) {
+      return;
+    }
+    prefetchInFlight = catalogService
+      .getProducts()
+      .then(() => {})
+      .catch(() => {})
+      .finally(() => {
+        prefetchInFlight = null;
+      });
   },
   async getProductBySku(sku: string): Promise<Product | undefined> {
     const data = await fetchApi<BackendProducto | null>(`${API_ENDPOINTS.productos}/${encodeURIComponent(sku)}`);

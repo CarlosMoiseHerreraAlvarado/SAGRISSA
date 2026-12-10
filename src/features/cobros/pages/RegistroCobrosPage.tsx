@@ -258,7 +258,19 @@ export default function RegistroCobrosPage() {
   };
 
   const addPaymentLine = () => {
-    if (draftPayment.amount <= 0) return;
+    if (draftPayment.amount <= 0) {
+      setError(`Ingrese un monto mayor a ${currencySymbol}0.00 para agregar el medio de pago.`);
+      return;
+    }
+    if (draftPayment.method !== 'efectivo' && !draftPayment.reference.trim()) {
+      setError(
+        draftPayment.method === 'cheque'
+          ? 'Ingrese el número de cheque antes de agregar esta línea de pago.'
+          : 'Ingrese el número de referencia o voucher antes de agregar esta línea de pago.'
+      );
+      return;
+    }
+    setError('');
     const newLine: PaymentLine = {
       id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       method: draftPayment.method,
@@ -295,7 +307,8 @@ export default function RegistroCobrosPage() {
     event.preventDefault();
     if (loading || !selectedCustomer || selectedInvoiceTrajectories.length === 0) return;
 
-    // Si el vendedor no presionó "+ Agregar medio de pago", usamos el pago en pantalla directamente
+    // Si el vendedor no presionó "+ Agregar medio de pago", usamos el monto real escrito en pantalla
+    const draftAmount = Number.isFinite(draftPayment.amount) ? Number(draftPayment.amount.toFixed(2)) : 0;
     const effectivePayments: PaymentLine[] =
       paymentLines.length > 0
         ? paymentLines
@@ -306,9 +319,19 @@ export default function RegistroCobrosPage() {
               bank: draftPayment.method === 'efectivo' ? 'Caja / Efectivo' : draftPayment.bank,
               cardBrand: draftPayment.method === 'tarjeta' ? draftPayment.cardBrand : '',
               reference: draftPayment.reference.trim() || (draftPayment.method === 'efectivo' ? 'EFECTIVO' : ''),
-              amount: Number(totalToCollect.toFixed(2))
+              amount: draftAmount
             }
           ];
+
+    const missingRef = effectivePayments.find(p => p.method !== 'efectivo' && !p.reference.trim());
+    if (missingRef) {
+      setError(
+        missingRef.method === 'cheque'
+          ? 'El número de cheque es obligatorio para emitir el recibo.'
+          : 'El número de referencia o voucher es obligatorio para transferencias y tarjetas.'
+      );
+      return;
+    }
 
     const sumPayments = Number(effectivePayments.reduce((acc, p) => acc + p.amount, 0).toFixed(2));
     const targetTotal = Number(totalToCollect.toFixed(2));
@@ -759,7 +782,8 @@ export default function RegistroCobrosPage() {
               {/* Tabla de Pagos Agregados (cuando es pago mixto) */}
               {paymentLines.length > 0 && (
                 <div className="mb-6 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700">
-                  <table className="w-full text-left text-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[520px] text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800 font-black uppercase text-slate-500 dark:text-slate-400">
                       <tr>
                         <th className="px-3 py-2">Método</th>
@@ -805,6 +829,7 @@ export default function RegistroCobrosPage() {
                       </tr>
                     </tfoot>
                   </table>
+                  </div>
                 </div>
               )}
 

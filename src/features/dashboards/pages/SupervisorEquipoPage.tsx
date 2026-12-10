@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, User, Phone, Mail, MapPin, MoreVertical, TrendingUp, TrendingDown } from 'lucide-react';
+import { ArrowLeft, User, MapPin, TrendingUp, TrendingDown } from 'lucide-react';
 
 import { useAuth } from '../../../core/hooks/useAuth';
 import { MobilePage } from '../../../core/layout/MobilePage';
@@ -119,9 +119,6 @@ export default function SupervisorEquipoPage() {
                       <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{member.role}</p>
                     </div>
                   </div>
-                  <button className="p-2 text-slate-300 hover:text-slate-600">
-                    <MoreVertical size={20} />
-                  </button>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
@@ -151,14 +148,6 @@ export default function SupervisorEquipoPage() {
                    <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400">
                       <MapPin size={12} />
                       {member.region}
-                   </div>
-                   <div className="flex items-center gap-3">
-                      <button className="p-2 bg-slate-50 text-slate-400 rounded-xl hover:text-brand-blue hover:bg-brand-blue/10 transition-all">
-                        <Phone size={14} />
-                      </button>
-                      <button className="p-2 bg-slate-50 text-slate-400 rounded-xl hover:text-brand-blue hover:bg-brand-blue/10 transition-all">
-                        <Mail size={14} />
-                      </button>
                    </div>
                 </div>
               </div>

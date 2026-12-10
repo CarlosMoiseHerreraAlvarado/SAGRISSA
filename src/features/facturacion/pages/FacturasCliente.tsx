@@ -10,9 +10,13 @@ import { SkeletonListItem } from '../../../core/ui/Skeleton';
 import { facturaService, type InvoiceSummary } from '../services/factura.service';
 import { accountService } from '../services/account.service';
 import { ErrorState } from '../../../core/ui/ErrorState';
+import { useAuth } from '../../../core/hooks/useAuth';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 export default function FacturasCliente() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const sym = getCurrencySymbol(user?.country || user?.dui);
   const [activeTab, setActiveTab] = useState('pending');
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
@@ -38,7 +42,7 @@ export default function FacturasCliente() {
   }, []);
 
   const filteredInvoices = invoices.filter(inv => {
-    const matchesSearch = inv.number.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = (inv.number || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesTab = activeTab === 'pending' 
       ? (inv.status === 'pending' || inv.status === 'overdue') 
       : inv.status === 'paid';
@@ -134,13 +138,13 @@ export default function FacturasCliente() {
                     <div className="text-right">
                       <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">Total Gravado</span>
                       <span className="text-[13px] font-bold text-slate-700">
-                        ${invoice.total.toLocaleString()}
+                        {sym}{Number(invoice.total ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
                   </div>
                   <ListCardFooter
                     label="Saldo Actual"
-                    value={invoice.status === 'paid' ? '$0.00' : `$${invoice.balance.toLocaleString()}`}
+                    value={invoice.status === 'paid' ? `${sym}0.00` : `${sym}${Number(invoice.balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     variant={invoice.status === 'paid' ? 'default' : 'highlight'}
                   />
                 </ListCard>

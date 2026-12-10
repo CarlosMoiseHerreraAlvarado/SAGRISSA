@@ -7,6 +7,7 @@ import { Skeleton } from '../../../core/ui/Skeleton';
 import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { orderService } from '../../pedidos/services/order.service';
 import type { Order } from '../../../types';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 function formatOrderDate(raw: string): string {
   if (!raw) return '-';
@@ -148,7 +149,7 @@ export default function PedidosVendedorPage() {
                           Total
                         </span>
                         <span className="text-base font-black text-slate-900 dark:text-white">
-                          ${order.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {getCurrencySymbol(order.customerId)}{(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
@@ -223,7 +224,7 @@ export default function PedidosVendedorPage() {
                           <StatusBadge status={order.status} size="sm" />
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-right font-black text-slate-800 dark:text-white">
-                          ${order.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {getCurrencySymbol(order.customerId)}{(order.totalAmount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 text-center">
                           <div className="inline-flex items-center justify-center gap-1.5">
