@@ -516,7 +516,7 @@ export default function NuevoPedidoPage() {
         setError('Este pedido ya fue registrado anteriormente. Revisa el listado de pedidos para evitar duplicados.');
       } else {
         if (status === 400) {
-          void catalogService.getProducts().then(setProducts).catch(() => {});
+          void catalogService.getProducts(undefined, undefined, { forceRefresh: true }).then(setProducts).catch(() => {});
         }
         setError(e instanceof Error ? e.message : 'No fue posible guardar el pedido. Intente nuevamente.');
       }

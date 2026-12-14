@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { 
   ArrowLeft, 
   Filter, 
-  Loader2,
   PackageOpen, 
   Search,
   Warehouse,
@@ -61,14 +60,10 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
   const ownerId = user?.id ?? 'anonymous';
   
   const [products, setProducts] = useState<Product[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [pageNumber, setPageNumber] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [selectedWarehouse, setSelectedWarehouse] = useState('Todos');
   const [showFilters, setShowFilters] = useState(false);
@@ -79,62 +74,33 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
     setViewingLotsProduct(product);
   };
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(searchTerm.trim());
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchTerm]);
-
-  const fetchProductsPage = useCallback(async (page: number, cat: string, query: string, append: boolean) => {
-    if (append) setLoadingMore(true);
-    else setLoading(true);
+  const fetchProducts = useCallback(async () => {
+    setLoading(true);
     setError('');
     try {
-      const result = await catalogService.getProductsPage({
-        pageNumber: page,
-        pageSize: CATALOG_PAGE_SIZE,
-        familia: cat,
-        query: query || undefined,
-      });
-      setProducts(prev => {
-        if (!append) return result.items;
-        const map = new Map<string, Product>();
-        for (const item of prev) map.set(item.id, item);
-        for (const item of result.items) map.set(item.id, item);
-        return Array.from(map.values());
-      });
-      setTotalCount(result.totalCount);
-      setPageNumber(result.pageNumber);
-      setHasMore(result.hasMore);
+      const data = await catalogService.getProducts();
+      setProducts(data);
     } catch (caught) {
-      if (!append) {
-        setProducts([]);
-        setTotalCount(0);
-        setHasMore(false);
-      }
+      setProducts([]);
       setError(caught instanceof Error ? caught.message : 'No fue posible cargar el catálogo de productos.');
     } finally {
-      if (append) setLoadingMore(false);
-      else setLoading(false);
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    // Carga paginada del catálogo: el setState ocurre dentro del fetch.
+    // Carga completa desde caché/API una vez por sesión; el filtrado ocurre en memoria.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchProductsPage(1, selectedCategory, debouncedSearch, false);
-  }, [ownerId, selectedCategory, debouncedSearch, fetchProductsPage]);
+    void fetchProducts();
+  }, [ownerId, fetchProducts]);
 
   useEffect(() => {
-    if (user?.isOfflineCapable) {
-      catalogService.prefetchCatalogForOffline();
-    }
-  }, [ownerId, user?.isOfflineCapable]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setVisibleCount(CATALOG_PAGE_SIZE);
+  }, [searchTerm, selectedCategory, selectedWarehouse, filterStock, selectedCountry]);
 
   const handleLoadMore = () => {
-    if (loadingMore || !hasMore) return;
-    void fetchProductsPage(pageNumber + 1, selectedCategory, debouncedSearch, true);
+    setVisibleCount(prev => prev + CATALOG_PAGE_SIZE);
   };
 
   const hasCountryMetadata = useMemo(() => products.some(p => Boolean(p.pais)), [products]);
@@ -155,7 +121,9 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       (user?.country !== 'GT' ? 1 : 0) +
       (showWarehouseAndLots ? 2 : 0) +
       (isDirector ? 3 : 0);
-  const displayTotal = totalCount || products.length;
+  const visibleProducts = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const hasMore = visibleCount < filtered.length;
+  const displayTotal = products.length;
 
   const assignedWarehouses = useMemo(() => {
     const fromProducts = Array.from(new Set(products.map(p => p.warehouse).filter(Boolean)));
@@ -341,7 +309,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                       <Skeleton className="h-5 w-full" />
                     </td>
                   </tr>
-                )) : filtered.map(product => (
+                )) : visibleProducts.map(product => (
                   <tr
                     key={product.id}
                     onClick={!isCliente ? () => handleOpenLots(product) : undefined}
@@ -410,23 +378,19 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
           </div>
 
           {/* Paginación compacta en Desktop/Tablet */}
-          {!loading && !error && totalCount > 0 && (
+          {!loading && !error && filtered.length > 0 && (
             <div className="hidden shrink-0 items-center justify-between gap-3 pt-3 md:flex">
               <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                Mostrando {filtered.length} de {totalCount.toLocaleString('en-US')} productos
-                {products.length < totalCount ? ` (${products.length.toLocaleString('en-US')} cargados)` : ''}
+                Mostrando {visibleProducts.length.toLocaleString('en-US')} de {filtered.length.toLocaleString('en-US')} productos
+                {filtered.length < products.length ? ` (${products.length.toLocaleString('en-US')} en catálogo)` : ''}
               </p>
               {hasMore && (
                 <button
                   type="button"
                   onClick={handleLoadMore}
-                  disabled={loadingMore}
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand-blue/30 bg-brand-blue/10 px-4 py-2 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand-blue/30 bg-brand-blue/10 px-4 py-2 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors"
                 >
-                  {loadingMore && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-                  {loadingMore
-                    ? 'Cargando más productos…'
-                    : `Cargar más productos (${(totalCount - products.length).toLocaleString('en-US')} restantes)`}
+                  {`Cargar más productos (${(filtered.length - visibleProducts.length).toLocaleString('en-US')} restantes)`}
                 </button>
               )}
             </div>
@@ -441,14 +405,14 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 <Skeleton className="h-3 w-1/2" />
               </div>
             )) : error ? (
-              <ErrorState message={error} onRetry={() => void fetchProductsPage(1, selectedCategory, debouncedSearch, false)} />
+              <ErrorState message={error} onRetry={() => void fetchProducts()} />
             ) : filtered.length === 0 ? (
               <div className="py-16 text-center bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-3xl p-8">
                 <PackageOpen size={44} className="mx-auto mb-3 text-slate-300 dark:text-slate-600" />
                 <p className="font-bold text-slate-800 dark:text-white">Sin productos encontrados</p>
                 <p className="text-xs text-slate-400 mt-1">Pruebe seleccionando otra bodega o categoría.</p>
               </div>
-            ) : filtered.map(product => (
+            ) : visibleProducts.map(product => (
               <article 
                 key={product.id} 
                 className="rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm transition-all hover:border-brand-blue/40"
@@ -534,23 +498,19 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
               </article>
             ))}
 
-            {!loading && !error && totalCount > 0 && (
+            {!loading && !error && filtered.length > 0 && (
               <div className="mt-3 flex flex-col items-center gap-2.5 pb-4">
                 <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                  Mostrando {filtered.length} de {totalCount.toLocaleString('en-US')} productos
-                  {products.length < totalCount ? ` (${products.length.toLocaleString('en-US')} cargados)` : ''}
+                  Mostrando {visibleProducts.length.toLocaleString('en-US')} de {filtered.length.toLocaleString('en-US')} productos
+                  {filtered.length < products.length ? ` (${products.length.toLocaleString('en-US')} en catálogo)` : ''}
                 </p>
                 {hasMore && (
                   <button
                     type="button"
                     onClick={handleLoadMore}
-                    disabled={loadingMore}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors disabled:opacity-50"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors"
                   >
-                    {loadingMore && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-                    {loadingMore
-                      ? 'Cargando más productos…'
-                      : `Cargar más productos (${(totalCount - products.length).toLocaleString('en-US')} restantes)`}
+                    {`Cargar más productos (${(filtered.length - visibleProducts.length).toLocaleString('en-US')} restantes)`}
                   </button>
                 )}
               </div>

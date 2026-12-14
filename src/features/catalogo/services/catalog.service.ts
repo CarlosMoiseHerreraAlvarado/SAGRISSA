@@ -67,10 +67,15 @@ export interface ProductQueryParams {
 
 const FULL_CATALOG_PAGE_SIZE = 1000;
 const MAX_CATALOG_PAGES = 25;
-const MEMORY_CACHE_TTL_MS = 60_000;
+const MEMORY_CACHE_TTL_MS = 300_000;
 
 let fullCatalogMemoryCache: { ownerId: string; timestamp: number; items: Product[] } | null = null;
-let prefetchInFlight: Promise<void> | null = null;
+let fullCatalogInFlight: { ownerId: string; promise: Promise<Product[]> } | null = null;
+
+function invalidateCatalogMemoryCache(): void {
+  fullCatalogMemoryCache = null;
+  fullCatalogInFlight = null;
+}
 
 function dedupeProducts(products: Product[]): Product[] {
   const seen = new Map<string, Product>();
@@ -220,98 +225,112 @@ export const catalogService = {
     }
   },
 
-  async getProducts(familia?: string, query?: string): Promise<Product[]> {
+  invalidateCache(): void {
+    invalidateCatalogMemoryCache();
+  },
+
+  async getProducts(
+    familia?: string,
+    query?: string,
+    options?: { forceRefresh?: boolean }
+  ): Promise<Product[]> {
     const ownerId = syncService.getCurrentOwnerId();
     const isFullUnfiltered = (!familia || familia === 'Todos') && !query?.trim();
+    const forceRefresh = options?.forceRefresh === true;
 
-    if (
-      isFullUnfiltered &&
-      fullCatalogMemoryCache &&
-      fullCatalogMemoryCache.ownerId === ownerId &&
-      Date.now() - fullCatalogMemoryCache.timestamp < MEMORY_CACHE_TTL_MS
-    ) {
-      return fullCatalogMemoryCache.items;
+    if (isFullUnfiltered && !forceRefresh) {
+      if (
+        fullCatalogMemoryCache &&
+        fullCatalogMemoryCache.ownerId === ownerId &&
+        Date.now() - fullCatalogMemoryCache.timestamp < MEMORY_CACHE_TTL_MS
+      ) {
+        return fullCatalogMemoryCache.items;
+      }
+
+      if (fullCatalogInFlight && fullCatalogInFlight.ownerId === ownerId) {
+        return fullCatalogInFlight.promise;
+      }
     }
 
-    try {
-      // Si hay búsqueda específica, el servidor filtra en SQL sobre todo el catálogo
-      if (query?.trim()) {
-        const page = await catalogService.getProductsPage({
+    const loadProducts = async (): Promise<Product[]> => {
+      try {
+        // Si hay búsqueda específica, el servidor filtra en SQL sobre todo el catálogo
+        if (query?.trim()) {
+          const page = await catalogService.getProductsPage({
+            pageNumber: 1,
+            pageSize: 500,
+            familia,
+            query,
+          });
+          return page.items;
+        }
+
+        // Carga paginada completa (en bloques de 1000) para nunca cortar catálogos grandes en 500
+        const firstPage = await catalogService.getProductsPage({
           pageNumber: 1,
-          pageSize: 500,
+          pageSize: FULL_CATALOG_PAGE_SIZE,
           familia,
-          query,
         });
-        return page.items;
-      }
 
-      // Carga paginada completa (en bloques de 1000) para nunca cortar catálogos grandes en 500
-      const firstPage = await catalogService.getProductsPage({
-        pageNumber: 1,
-        pageSize: FULL_CATALOG_PAGE_SIZE,
-        familia,
-      });
-
-      const allItems = [...firstPage.items];
-      const totalPages = Math.min(
-        MAX_CATALOG_PAGES,
-        Math.ceil(firstPage.totalCount / FULL_CATALOG_PAGE_SIZE)
-      );
-
-      // Descargar páginas restantes en lotes controlados de 3 para no saturar SQL Server
-      for (let pageStart = 2; pageStart <= totalPages; pageStart += 3) {
-        const batchPages: number[] = [];
-        for (let p = pageStart; p < pageStart + 3 && p <= totalPages; p += 1) {
-          batchPages.push(p);
-        }
-        const batchResults = await Promise.all(
-          batchPages.map(p =>
-            catalogService.getProductsPage({
-              pageNumber: p,
-              pageSize: FULL_CATALOG_PAGE_SIZE,
-              familia,
-            })
-          )
+        const allItems = [...firstPage.items];
+        const totalPages = Math.min(
+          MAX_CATALOG_PAGES,
+          Math.ceil(firstPage.totalCount / FULL_CATALOG_PAGE_SIZE)
         );
-        for (const res of batchResults) {
-          allItems.push(...res.items);
-        }
-      }
 
-      const deduped = dedupeProducts(allItems);
-      if (isFullUnfiltered && deduped.length > 0) {
-        fullCatalogMemoryCache = { ownerId, timestamp: Date.now(), items: deduped };
-        await syncService.saveCatalogLocally(deduped, ownerId);
-      }
-      return deduped;
-    } catch (caught) {
-      if (!navigator.onLine) {
-        const local = await syncService.getCatalogLocally(ownerId);
-        if (local.length > 0) {
-          return filterProductsLocally(local, familia, query);
+        // Descargar páginas restantes en lotes controlados de 3 para no saturar SQL Server
+        for (let pageStart = 2; pageStart <= totalPages; pageStart += 3) {
+          const batchPages: number[] = [];
+          for (let p = pageStart; p < pageStart + 3 && p <= totalPages; p += 1) {
+            batchPages.push(p);
+          }
+          const batchResults = await Promise.all(
+            batchPages.map(p =>
+              catalogService.getProductsPage({
+                pageNumber: p,
+                pageSize: FULL_CATALOG_PAGE_SIZE,
+                familia,
+              })
+            )
+          );
+          for (const res of batchResults) {
+            allItems.push(...res.items);
+          }
         }
+
+        const deduped = dedupeProducts(allItems);
+        if (isFullUnfiltered && deduped.length > 0) {
+          fullCatalogMemoryCache = { ownerId, timestamp: Date.now(), items: deduped };
+          await syncService.saveCatalogLocally(deduped, ownerId);
+        }
+        return deduped;
+      } catch (caught) {
+        if (!navigator.onLine || caught instanceof TypeError) {
+          const local = await syncService.getCatalogLocally(ownerId);
+          if (local.length > 0) {
+            return filterProductsLocally(local, familia, query);
+          }
+        }
+        throw caught;
       }
-      throw caught;
+    };
+
+    if (!isFullUnfiltered) {
+      return loadProducts();
     }
+
+    const promise = loadProducts().finally(() => {
+      if (fullCatalogInFlight?.promise === promise) {
+        fullCatalogInFlight = null;
+      }
+    });
+    fullCatalogInFlight = { ownerId, promise };
+    return promise;
   },
 
   prefetchCatalogForOffline(): void {
-    if (!navigator.onLine || prefetchInFlight) return;
-    const ownerId = syncService.getCurrentOwnerId();
-    if (
-      fullCatalogMemoryCache &&
-      fullCatalogMemoryCache.ownerId === ownerId &&
-      Date.now() - fullCatalogMemoryCache.timestamp < MEMORY_CACHE_TTL_MS
-    ) {
-      return;
-    }
-    prefetchInFlight = catalogService
-      .getProducts()
-      .then(() => {})
-      .catch(() => {})
-      .finally(() => {
-        prefetchInFlight = null;
-      });
+    if (!navigator.onLine) return;
+    void catalogService.getProducts().catch(() => {});
   },
   async getProductBySku(sku: string): Promise<Product | undefined> {
     const data = await fetchApi<BackendProducto | null>(`${API_ENDPOINTS.productos}/${encodeURIComponent(sku)}`);
@@ -326,6 +345,7 @@ export const catalogService = {
     if (response._offlineQueued) {
       return { ...fallback, queuedOffline: true, syncStatus: 'pending', syncTaskId: response.syncTaskId };
     }
+    invalidateCatalogMemoryCache();
     return mapSavedProduct(response, fallback);
   },
   updateProduct: async (id: string, product: Partial<Product>): Promise<Product> => {
@@ -338,6 +358,7 @@ export const catalogService = {
     if (response._offlineQueued) {
       return { ...fallback, queuedOffline: true, syncStatus: 'pending', syncTaskId: response.syncTaskId };
     }
+    invalidateCatalogMemoryCache();
     return mapSavedProduct(response, fallback);
   },
 };
