@@ -9,6 +9,7 @@ import { Skeleton } from '../../../core/ui/Skeleton';
 import { customerService } from '../../facturacion/services/customer.service';
 import { facturaService, type InvoiceSummary } from '../../facturacion/services/factura.service';
 import type { CustomerAccount } from '../../../types';
+import { formatOrderDate } from '../../../core/utils/date';
 
 export default function ClientesAsignadosPage() {
   const navigate = useNavigate();
@@ -59,6 +60,15 @@ export default function ClientesAsignadosPage() {
       });
 
     return () => { mounted = false; };
+  }, [selectedCliente]);
+
+  useEffect(() => {
+    if (!selectedCliente) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedCliente(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedCliente]);
 
   const filtered = clientes.filter(c => 
@@ -249,38 +259,38 @@ export default function ClientesAsignadosPage() {
             </div>
 
             {/* Tarjetas de Estado Financiero y Crédito */}
-            <div className="p-6 pb-3 grid grid-cols-3 gap-3 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
+            <div className="p-4 sm:p-6 pb-3 grid grid-cols-3 gap-2 sm:gap-3 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="flex flex-col justify-between bg-slate-50 dark:bg-slate-800/70 p-3 sm:p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
                   Saldo Deudor
                 </span>
-                <span className={`text-[15px] font-black ${selectedCliente.totalDebt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                <span className={`text-sm sm:text-[15px] font-black ${selectedCliente.totalDebt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                   ${selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col justify-between bg-slate-50 dark:bg-slate-800/70 p-3 sm:p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
                   Límite Crédito
                 </span>
-                <span className="text-[15px] font-black text-slate-800 dark:text-slate-100">
+                <span className="text-sm sm:text-[15px] font-black text-slate-800 dark:text-slate-100">
                   ${(selectedCliente.creditLimit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col justify-between bg-slate-50 dark:bg-slate-800/70 p-3 sm:p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800">
                 <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
                   Disponible
                 </span>
-                <span className="text-[15px] font-black text-[#00A9F4]">
+                <span className="text-sm sm:text-[15px] font-black text-[#00A9F4]">
                   ${selectedCliente.availableCredit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
 
             {/* Pestañas de Facturas */}
-            <div className="px-6 pt-4 pb-2 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="flex gap-1.5">
+            <div className="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   onClick={() => setInvoiceTab('all')}
                   className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase transition-all ${
@@ -388,12 +398,12 @@ export default function ClientesAsignadosPage() {
                               {isPaid ? 'Pagada' : isOverdue ? 'Vencida' : 'Pendiente'}
                             </span>
                           </div>
-                          <div className="flex items-center gap-3 text-[11px] text-slate-400 font-medium mt-1">
-                            <span className="flex items-center gap-1">
-                              <Calendar size={11} /> Emisión: {inv.date}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400 font-medium mt-1">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                              <Calendar size={11} className="shrink-0" /> Emisión: {formatOrderDate(inv.date)}
                             </span>
                             {inv.dueDate && (
-                              <span>&bull; Vence: {inv.dueDate}</span>
+                              <span className="whitespace-nowrap">&bull; Vence: {formatOrderDate(inv.dueDate)}</span>
                             )}
                           </div>
                         </div>

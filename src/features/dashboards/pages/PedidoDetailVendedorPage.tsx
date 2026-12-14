@@ -8,6 +8,7 @@ import { EmptyState } from '../../../core/ui/EmptyState';
 import { orderService } from '../../pedidos/services/order.service';
 import type { Order } from '../../../types';
 import { getCurrencySymbol } from '../../../core/utils/currency';
+import { formatOrderDate } from '../../../core/utils/date';
 
 export default function PedidoDetailVendedorPage() {
   const { id } = useParams();
@@ -80,44 +81,44 @@ export default function PedidoDetailVendedorPage() {
 
   return (
     <MobilePage>
-      <header className="relative z-10 flex items-center justify-between px-6 pb-6 pt-16 md:px-0 md:pt-0">
-        <div className="flex items-center gap-4">
-          <button type="button" onClick={() => navigate(-1)} className="-ml-2 min-h-11 min-w-11 p-2 text-slate-400 hover:text-[#00A9F4] transition-colors" aria-label="Volver">
-            <ArrowLeft aria-hidden="true" size={24} className="mx-auto" />
+      <header className="relative z-10 flex items-center justify-between gap-2 px-4 pb-6 pt-16 sm:px-6 md:px-0 md:pt-0">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+          <button type="button" onClick={() => navigate(-1)} className="-ml-2 min-h-10 min-w-10 shrink-0 p-2 text-slate-400 hover:text-[#00A9F4] transition-colors sm:min-h-11 sm:min-w-11" aria-label="Volver">
+            <ArrowLeft aria-hidden="true" size={22} className="mx-auto" />
           </button>
-          <div>
-            <h1 className="text-xl font-black tracking-tight text-slate-800 dark:text-white md:text-2xl">{order.orderNumber}</h1>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-[#00A9F4]">
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-black tracking-tight text-slate-800 dark:text-white sm:text-xl md:text-2xl">{order.orderNumber}</h1>
+            <p className="truncate text-[10px] font-bold uppercase tracking-widest text-[#00A9F4]">
               {shareFeedback || 'Detalle del pedido'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => navigate(`/app/pedidos/nuevo?replicateId=${encodeURIComponent(order.id)}`)}
-            className="flex items-center gap-1.5 rounded-xl bg-[#00A9F4] text-white px-3.5 py-2.5 text-xs font-black uppercase tracking-wider shadow-sm hover:bg-brand-dark transition-all"
+            className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#00A9F4] text-white px-2.5 py-2 text-[11px] font-black uppercase tracking-wider shadow-sm hover:bg-brand-dark transition-all sm:px-3.5 sm:py-2.5 sm:text-xs"
             title="Replicar este pedido en uno nuevo"
           >
-            <Copy size={16} /> Replicar
+            <Copy size={15} /> Replicar
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors"
+            className="min-h-10 min-w-10 shrink-0 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors sm:min-h-11 sm:min-w-11 sm:p-2.5"
             aria-label="Imprimir pedido"
             title="Imprimir pedido"
           >
-            <Printer aria-hidden="true" size={20} className="mx-auto" />
+            <Printer aria-hidden="true" size={18} className="mx-auto" />
           </button>
           <button
             type="button"
             onClick={() => void handleShare()}
-            className="min-h-11 min-w-11 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2.5 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors"
+            className="min-h-10 min-w-10 shrink-0 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2 text-slate-400 dark:text-slate-300 hover:text-[#00A9F4] transition-colors sm:min-h-11 sm:min-w-11 sm:p-2.5"
             aria-label="Compartir pedido"
             title="Compartir resumen del pedido"
           >
-            <Share2 aria-hidden="true" size={20} className="mx-auto" />
+            <Share2 aria-hidden="true" size={18} className="mx-auto" />
           </button>
         </div>
       </header>
@@ -128,7 +129,7 @@ export default function PedidoDetailVendedorPage() {
             <div>
               <StatusBadge status={order.status} />
               <p className="mt-2 flex items-center gap-1 text-[11px] font-bold uppercase text-slate-400">
-                <Clock size={12} /> {new Date(order.dateCreated).toLocaleString('es-SV')}
+                <Clock size={12} /> {formatOrderDate(order.dateCreated)}
               </p>
             </div>
             <div className="text-right">

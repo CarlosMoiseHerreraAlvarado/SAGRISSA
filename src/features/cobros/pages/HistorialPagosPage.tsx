@@ -8,6 +8,7 @@ import { ErrorState } from '../../../core/ui/ErrorState';
 import { APP_ROUTES } from '../../../core/routing/routes';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { getCurrencySymbol } from '../../../core/utils/currency';
+import { formatOrderDate } from '../../../core/utils/date';
 
 interface HistorialPagosPageProps { readOnly?: boolean; }
 
@@ -117,14 +118,17 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
 
                     <div className="flex justify-between items-end">
                       <div className="flex items-center gap-2">
-                        <div className="p-2 bg-slate-50 text-slate-400 rounded-lg">
+                        <div className="p-2 bg-slate-50 dark:bg-slate-800 text-slate-400 rounded-lg">
                           <Icon size={14} />
                         </div>
-                        <span className="text-[10px] font-bold text-slate-400 uppercase">{payment.paymentMethod}</span>
+                        <div>
+                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-0.5">Método</p>
+                          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300 uppercase">{payment.paymentMethod}</span>
+                        </div>
                       </div>
                       <div className="text-right">
                         <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Monto</p>
-                        <p className="text-lg font-black text-slate-800">
+                        <p className="text-lg font-black text-slate-800 dark:text-white">
                           {symbol}{Number(payment.amount ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                       </div>
@@ -132,7 +136,7 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
 
                     <ListCardFooter 
                       label="Fecha"
-                      value={new Date(payment.date).toLocaleDateString()}
+                      value={formatOrderDate(payment.date)}
                     />
                   </ListCard>
                 );

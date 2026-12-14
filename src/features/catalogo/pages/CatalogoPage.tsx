@@ -144,7 +144,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
 
   return (
     <div className="flex h-full w-full justify-center overflow-hidden bg-white dark:bg-slate-950 md:bg-transparent">
-      <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden px-4 md:px-8 md:pt-4 xl:max-w-6xl">
+      <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden px-4 md:px-6 md:pt-4 xl:max-w-7xl">
         
         {/* Header estático: título, filtros y buscador no se mueven al scrollear productos */}
         <header className="z-30 shrink-0 flex flex-col gap-2.5 md:gap-3.5 pb-3 pt-4 md:pt-0 bg-white dark:bg-slate-950 md:bg-transparent">
@@ -198,7 +198,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
             </div>
           )}
 
-          {canFilterWarehouse && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
+          {canFilterWarehouse && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide md:flex-wrap md:overflow-visible">
             <button
               type="button"
               onClick={() => setSelectedWarehouse('Todos')}
@@ -285,27 +285,27 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
         <div className="z-10 flex min-h-0 flex-1 flex-col overflow-hidden pb-3 md:pb-5">
           {/* Vista Lista / Tabla en Desktop y Tablet (todos los roles) */}
           <div className="hidden min-h-0 flex-1 overflow-auto rounded-2xl border border-surface-border bg-white dark:border-slate-800 dark:bg-slate-900 md:block">
-            <table className={`w-full border-collapse text-left text-sm ${isCliente ? 'min-w-[560px]' : 'min-w-[820px]'}`}>
+            <table className={`w-full border-collapse text-left text-sm ${isCliente ? 'min-w-[560px]' : 'min-w-full'}`}>
               <thead className="sticky top-0 z-20 bg-surface-soft text-[10px] font-black uppercase tracking-wider text-ink-muted shadow-[0_1px_0_0_rgba(148,163,184,0.25)] dark:bg-slate-800">
                 <tr>
-                  <th scope="col" className="px-4 py-3">Código</th>
-                  <th scope="col" className="px-4 py-3">Producto</th>
-                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Clase</th>}
-                  <th scope="col" className="px-4 py-3">Familia</th>
-                  {!isCliente && user?.country !== 'GT' && <th scope="col" className="px-4 py-3">División</th>}
-                  <th scope="col" className="px-4 py-3">Presentación</th>
-                  {showWarehouseAndLots && <th scope="col" className="px-4 py-3">Bodega</th>}
-                  {!effectiveHidePrices && <th scope="col" className="px-4 py-3">Precio</th>}
-                  {!isCliente && <th scope="col" className="px-4 py-3">Existencia</th>}
-                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Vencimiento</th>}
-                  {!isCliente && isDirector && <th scope="col" className="px-4 py-3">Estado</th>}
-                  {showWarehouseAndLots && <th scope="col" className="px-4 py-3 text-right">Lotes</th>}
+                  <th scope="col" className="px-3 py-2.5">Código</th>
+                  <th scope="col" className="px-3 py-2.5">Producto</th>
+                  {!isCliente && isDirector && <th scope="col" className="px-3 py-2.5">Clase</th>}
+                  <th scope="col" className="px-3 py-2.5">Familia</th>
+                  {!isCliente && user?.country !== 'GT' && <th scope="col" className="px-3 py-2.5">División</th>}
+                  <th scope="col" className="px-3 py-2.5">Presentación</th>
+                  {showWarehouseAndLots && <th scope="col" className="px-3 py-2.5">Bodega</th>}
+                  {!effectiveHidePrices && <th scope="col" className="px-3 py-2.5">Precio</th>}
+                  {!isCliente && <th scope="col" className="px-3 py-2.5">Existencia</th>}
+                  {!isCliente && isDirector && <th scope="col" className="px-3 py-2.5">Vencimiento</th>}
+                  {!isCliente && isDirector && <th scope="col" className="px-3 py-2.5">Estado</th>}
+                  {showWarehouseAndLots && <th scope="col" className="px-3 py-2.5 text-right">Lotes</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border dark:divide-slate-800">
                 {loading ? Array.from({ length: 6 }, (_, idx) => (
                   <tr key={idx}>
-                    <td colSpan={tableColumns} className="px-4 py-3">
+                    <td colSpan={tableColumns} className="px-3 py-2.5">
                       <Skeleton className="h-5 w-full" />
                     </td>
                   </tr>
@@ -316,25 +316,25 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     title={!isCliente ? 'Clic para ver ficha y lotes del producto' : undefined}
                     className={`${!isCliente ? 'cursor-pointer ' : ''}text-ink hover:bg-surface-soft/70 dark:text-white dark:hover:bg-slate-800/60 transition-colors`}
                   >
-                    <td className="whitespace-nowrap px-4 py-3 font-bold text-brand-blue">{product.sku}</td>
-                    <td className="px-4 py-3">
+                    <td className="whitespace-nowrap px-3 py-2.5 font-bold text-brand-blue">{product.sku}</td>
+                    <td className="px-3 py-2.5">
                       <div className="font-bold">{product.name}</div>
-                      {!isCliente && product.description && <p className="mt-0.5 max-w-sm text-xs text-ink-muted">{product.description}</p>}
+                      {!isCliente && product.description && <p className="mt-0.5 max-w-xs text-xs text-ink-muted">{product.description}</p>}
                     </td>
-                    {!isCliente && isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-semibold text-ink-muted">{product.clase ?? '—'}</td>}
-                    <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.family}</td>
-                    {!isCliente && user?.country !== 'GT' && <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.division ?? '—'}</td>}
-                    <td className="whitespace-nowrap px-4 py-3 text-ink-muted">{product.presentation}</td>
+                    {!isCliente && isDirector && <td className="whitespace-nowrap px-3 py-2.5 text-xs font-semibold text-ink-muted">{product.clase ?? '—'}</td>}
+                    <td className="whitespace-nowrap px-3 py-2.5 text-ink-muted">{product.family}</td>
+                    {!isCliente && user?.country !== 'GT' && <td className="whitespace-nowrap px-3 py-2.5 text-ink-muted">{product.division ?? '—'}</td>}
+                    <td className="whitespace-nowrap px-3 py-2.5 text-ink-muted">{product.presentation}</td>
                     {showWarehouseAndLots && (
-                      <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-brand-blue">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-xs font-bold text-brand-blue">
                         {product.warehouse || '—'}
                       </td>
                     )}
-                    {!effectiveHidePrices && <td className="whitespace-nowrap px-4 py-3 font-bold">{formatMoney(product.price, product.pais || user?.country)}</td>}
-                    {!isCliente && <td className="whitespace-nowrap px-4 py-3"><ProductStatus product={product} /></td>}
-                    {!isCliente && isDirector && <td className="whitespace-nowrap px-4 py-3 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
+                    {!effectiveHidePrices && <td className="whitespace-nowrap px-3 py-2.5 font-bold">{formatMoney(product.price, product.pais || user?.country)}</td>}
+                    {!isCliente && <td className="whitespace-nowrap px-3 py-2.5"><ProductStatus product={product} /></td>}
+                    {!isCliente && isDirector && <td className="whitespace-nowrap px-3 py-2.5 text-xs font-bold text-ink-muted">{product.fechaVencimiento ?? '—'}</td>}
                     {!isCliente && isDirector && (
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap px-3 py-2.5">
                         {product.fechaVencimiento && product.estadoVencimiento ? (
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider ${
                             product.estadoVencimiento === 'VENCIDO'
@@ -351,7 +351,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                       </td>
                     )}
                     {showWarehouseAndLots && (
-                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
                         <button
                           type="button"
                           onClick={e => {
@@ -388,7 +388,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                 <button
                   type="button"
                   onClick={handleLoadMore}
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-brand-blue/30 bg-brand-blue/10 px-4 py-2 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors"
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-brand-blue px-4 py-2 text-xs font-black uppercase tracking-wider text-white shadow-sm hover:bg-brand-blue/90 active:bg-brand-blue/80 transition-opacity"
                 >
                   {`Cargar más productos (${(filtered.length - visibleProducts.length).toLocaleString('en-US')} restantes)`}
                 </button>
@@ -508,7 +508,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   <button
                     type="button"
                     onClick={handleLoadMore}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-brand-blue/30 bg-brand-blue/10 px-6 py-2.5 text-xs font-black uppercase tracking-wider text-brand-blue hover:bg-brand-blue hover:text-white transition-colors"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-brand-blue px-6 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-sm hover:bg-brand-blue/90 active:bg-brand-blue/80 transition-opacity"
                   >
                     {`Cargar más productos (${(filtered.length - visibleProducts.length).toLocaleString('en-US')} restantes)`}
                   </button>

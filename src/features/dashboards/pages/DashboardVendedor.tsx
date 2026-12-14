@@ -8,6 +8,7 @@ import { getGeoLocation } from '../../../core/utils/geolocation';
 import { orderService } from '../../pedidos/services/order.service';
 import { goalsService, formatGoalCurrency, type SellerGoalsSummary } from '../services/goals.service';
 import type { Order } from '../../../types';
+import { formatOrderDate } from '../../../core/utils/date';
 
 export default function DashboardVendedor() {
   const { user } = useAuth();
@@ -91,7 +92,7 @@ export default function DashboardVendedor() {
                 <button
                   type="button"
                   onClick={() => navigate('/app/vendedor/metas')}
-                  className="inline-flex items-center gap-1 bg-white/15 hover:bg-white/25 transition-colors px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap bg-white/15 hover:bg-white/25 transition-colors px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider"
                 >
                   <span>Por trimestre</span>
                   <ChevronRight size={14} />
@@ -242,7 +243,7 @@ export default function DashboardVendedor() {
                   <button type="button" key={order.id} className="flex w-full items-center justify-between gap-4 text-left border-b border-surface-border dark:border-slate-800 pb-3 last:border-0 last:pb-0" onClick={() => navigate(`/app/pedidos/${order.id}`)}>
                     <span className="flex flex-col">
                       <span className="text-[13px] font-bold text-slate-800 dark:text-white">{order.customerName}</span>
-                      <span className="text-[10px] font-medium text-slate-400">{order.orderNumber} · {new Date(order.dateCreated).toLocaleDateString('es-SV')}</span>
+                      <span className="text-[10px] font-medium text-slate-400">{order.orderNumber} · {formatOrderDate(order.dateCreated)}</span>
                     </span>
                     <StatusBadge status={order.status} size="sm" />
                   </button>

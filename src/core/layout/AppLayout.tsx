@@ -399,7 +399,7 @@ export default function AppLayout() {
           </div>
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-0">
+        <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-0">
           <Outlet />
         </main>
 

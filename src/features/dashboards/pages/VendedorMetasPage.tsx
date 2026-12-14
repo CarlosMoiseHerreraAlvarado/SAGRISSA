@@ -80,7 +80,7 @@ export default function VendedorMetasPage() {
       </header>
 
       {/* Selector de periodo */}
-      <div className="px-6 md:px-0 pb-6">
+      <div className="min-w-0 px-6 md:px-0 pb-6">
         <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide" role="tablist" aria-label="Periodo de metas">
           {PERIOD_OPTIONS.map(opt => {
             const isSelected = opt.id === selectedId;

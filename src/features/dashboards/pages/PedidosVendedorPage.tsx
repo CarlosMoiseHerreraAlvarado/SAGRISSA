@@ -8,23 +8,7 @@ import { StatusBadge } from '../../../core/ui/StatusBadge';
 import { orderService } from '../../pedidos/services/order.service';
 import type { Order } from '../../../types';
 import { getCurrencySymbol } from '../../../core/utils/currency';
-
-function formatOrderDate(raw: string): string {
-  if (!raw) return '-';
-  const trimmed = raw.trim();
-  let parsed: Date;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    parsed = new Date(`${trimmed}T12:00:00`);
-  } else if (
-    (trimmed.includes('T') || /\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(trimmed)) &&
-    !/(Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
-  ) {
-    parsed = new Date(`${trimmed.replace(' ', 'T')}Z`);
-  } else {
-    parsed = new Date(trimmed);
-  }
-  return Number.isNaN(parsed.getTime()) ? trimmed : parsed.toLocaleDateString('es-SV');
-}
+import { formatOrderDate } from '../../../core/utils/date';
 
 export default function PedidosVendedorPage() {
   const navigate = useNavigate();
