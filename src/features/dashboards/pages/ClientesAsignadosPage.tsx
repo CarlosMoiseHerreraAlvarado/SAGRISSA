@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, Search, User, MapPin, Phone, ChevronRight, FileText, 
@@ -6,14 +6,17 @@ import {
 } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { Skeleton } from '../../../core/ui/Skeleton';
+import { ErrorState } from '../../../core/ui/ErrorState';
 import { customerService } from '../../facturacion/services/customer.service';
 import { facturaService, type InvoiceSummary } from '../../facturacion/services/factura.service';
 import type { CustomerAccount } from '../../../types';
 import { formatOrderDate } from '../../../core/utils/date';
+import { getCurrencySymbol } from '../../../core/utils/currency';
 
 export default function ClientesAsignadosPage() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [clientes, setClientes] = useState<CustomerAccount[]>([]);
 
@@ -21,46 +24,56 @@ export default function ClientesAsignadosPage() {
   const [selectedCliente, setSelectedCliente] = useState<CustomerAccount | null>(null);
   const [clientInvoices, setClientInvoices] = useState<InvoiceSummary[]>([]);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
+  const [invoicesError, setInvoicesError] = useState('');
   const [invoiceTab, setInvoiceTab] = useState<'all' | 'pending' | 'paid'>('all');
   const [invoiceSearch, setInvoiceSearch] = useState('');
 
-  useEffect(() => {
-    let mounted = true;
-    customerService.getCustomersList().then(data => {
-      if (mounted) {
-        setClientes(data);
-        setLoading(false);
-      }
-    }).catch(() => {
+  const loadClientes = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await customerService.getCustomersList();
+      setClientes(data);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'No fue posible cargar la cartera de clientes.');
+    } finally {
       setLoading(false);
-    });
-    return () => { mounted = false; };
+    }
   }, []);
 
-  // Cargar facturas al seleccionar un cliente
   useEffect(() => {
-    if (!selectedCliente) {
-      setClientInvoices([]);
-      return;
-    }
-    let mounted = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadClientes();
+  }, [loadClientes]);
+
+  const loadInvoicesForCliente = useCallback(async (customerId: string) => {
     setLoadingInvoices(true);
+    setInvoicesError('');
+    try {
+      const data = await facturaService.getInvoices(customerId);
+      setClientInvoices(data);
+    } catch (caught) {
+      setClientInvoices([]);
+      setInvoicesError(caught instanceof Error ? caught.message : 'No fue posible cargar las facturas del cliente.');
+    } finally {
+      setLoadingInvoices(false);
+    }
+  }, []);
+
+  const handleOpenCliente = useCallback((cliente: CustomerAccount) => {
+    setSelectedCliente(cliente);
+    setClientInvoices([]);
+    setInvoicesError('');
     setInvoiceSearch('');
     setInvoiceTab('all');
+    void loadInvoicesForCliente(cliente.customerId);
+  }, [loadInvoicesForCliente]);
 
-    facturaService.getInvoices(selectedCliente.customerId)
-      .then(data => {
-        if (mounted) {
-          setClientInvoices(data);
-          setLoadingInvoices(false);
-        }
-      })
-      .catch(() => {
-        if (mounted) setLoadingInvoices(false);
-      });
-
-    return () => { mounted = false; };
-  }, [selectedCliente]);
+  const handleCloseModal = useCallback(() => {
+    setSelectedCliente(null);
+    setClientInvoices([]);
+    setInvoicesError('');
+  }, []);
 
   useEffect(() => {
     if (!selectedCliente) return;
@@ -122,6 +135,8 @@ export default function ClientesAsignadosPage() {
       <div className="flex flex-col gap-4 px-6 md:px-0 z-10 relative pb-24">
         {loading ? (
           Array(4).fill(0).map((_, i) => <Skeleton key={i} className="h-32 w-full rounded-[32px]" />)
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => void loadClientes()} />
         ) : filtered.length === 0 ? (
           <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-[32px] border border-slate-100 dark:border-slate-800 p-8">
             <User size={36} className="mx-auto text-slate-300 mb-3" />
@@ -129,11 +144,13 @@ export default function ClientesAsignadosPage() {
             <p className="text-xs text-slate-400 mt-1">Prueba con otro término de búsqueda</p>
           </div>
         ) : (
-          filtered.map((cliente) => (
+          filtered.map((cliente) => {
+            const sym = getCurrencySymbol(cliente.customerId);
+            return (
             <div 
               key={cliente.customerId} 
               className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-5 md:p-6 rounded-[32px] shadow-sm dark:shadow-card-dark hover:border-[#00A9F4]/40 hover:shadow-md transition-all group cursor-pointer"
-              onClick={() => setSelectedCliente(cliente)}
+              onClick={() => handleOpenCliente(cliente)}
             >
               <div className="flex justify-between items-start gap-3">
                 <div className="flex items-center gap-3.5">
@@ -164,7 +181,7 @@ export default function ClientesAsignadosPage() {
 
                 <div className="text-right shrink-0">
                   <p className="text-[15px] font-black text-slate-800 dark:text-white">
-                    ${cliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {sym}{cliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </p>
                   <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Saldo Pendiente</p>
                 </div>
@@ -188,7 +205,7 @@ export default function ClientesAsignadosPage() {
                     <button 
                       onClick={(e) => {
                         e.stopPropagation();
-                        setSelectedCliente(cliente);
+                        handleOpenCliente(cliente);
                       }}
                       className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800 rounded-xl text-slate-600 dark:text-slate-300 hover:text-[#00A9F4] hover:bg-[#00A9F4]/10 transition-colors text-[11px] font-black uppercase flex items-center gap-1.5"
                     >
@@ -209,7 +226,8 @@ export default function ClientesAsignadosPage() {
                  </button>
               </div>
             </div>
-          ))
+          );
+          })
         )}
       </div>
 
@@ -250,7 +268,7 @@ export default function ClientesAsignadosPage() {
                 </div>
               </div>
               <button 
-                onClick={() => setSelectedCliente(null)}
+                onClick={handleCloseModal}
                 className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-white rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 aria-label="Cerrar modal"
               >
@@ -265,7 +283,7 @@ export default function ClientesAsignadosPage() {
                   Saldo Deudor
                 </span>
                 <span className={`text-sm sm:text-[15px] font-black ${selectedCliente.totalDebt > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                  ${selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {getCurrencySymbol(selectedCliente.customerId)}{selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
@@ -274,7 +292,7 @@ export default function ClientesAsignadosPage() {
                   Límite Crédito
                 </span>
                 <span className="text-sm sm:text-[15px] font-black text-slate-800 dark:text-slate-100">
-                  ${(selectedCliente.creditLimit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {getCurrencySymbol(selectedCliente.customerId)}{(selectedCliente.creditLimit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
@@ -283,7 +301,7 @@ export default function ClientesAsignadosPage() {
                   Disponible
                 </span>
                 <span className="text-sm sm:text-[15px] font-black text-[#00A9F4]">
-                  ${selectedCliente.availableCredit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {getCurrencySymbol(selectedCliente.customerId)}{selectedCliente.availableCredit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
             </div>
@@ -347,6 +365,8 @@ export default function ClientesAsignadosPage() {
             <div className="flex-1 overflow-y-auto p-6 space-y-3 max-h-[42vh] scrollbar-thin">
               {loadingInvoices ? (
                 Array(3).fill(0).map((_, i) => <Skeleton key={i} className="h-20 w-full rounded-2xl" />)
+              ) : invoicesError ? (
+                <ErrorState message={invoicesError} onRetry={() => void loadInvoicesForCliente(selectedCliente.customerId)} />
               ) : filteredInvoices.length === 0 ? (
                 <div className="text-center py-10 bg-slate-50/50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                   <FileText size={32} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
@@ -359,7 +379,7 @@ export default function ClientesAsignadosPage() {
                   </p>
                   {invoiceTab === 'pending' && selectedCliente.totalDebt > 0 && (
                     <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-2 max-w-sm mx-auto">
-                      El saldo deudor (${selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) proviene del estado general en ERP; no hay facturas FAEL individuales con saldo pendiente en este historial.
+                      El saldo deudor ({getCurrencySymbol(selectedCliente.customerId)}{selectedCliente.totalDebt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) proviene del estado general en ERP; no hay facturas FAEL individuales con saldo pendiente en este historial.
                     </p>
                   )}
                 </div>
@@ -411,10 +431,10 @@ export default function ClientesAsignadosPage() {
 
                       <div className="text-right shrink-0">
                         <p className="text-[13px] font-black text-slate-800 dark:text-white">
-                          ${inv.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {getCurrencySymbol(selectedCliente.customerId)}{inv.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </p>
                         <p className="text-[10px] font-bold text-slate-400">
-                          {isPaid ? 'Saldo: $0.00' : `Saldo: $${inv.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                          {isPaid ? `Saldo: ${getCurrencySymbol(selectedCliente.customerId)}0.00` : `Saldo: ${getCurrencySymbol(selectedCliente.customerId)}${inv.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                         </p>
                       </div>
                     </div>

@@ -41,11 +41,13 @@ export default function FacturasCliente() {
     };
   }, []);
 
+  const isPendingInvoice = (inv: InvoiceSummary) =>
+    inv.status === 'pending' || inv.status === 'overdue' || Number(inv.balance ?? 0) > 0;
+
   const filteredInvoices = invoices.filter(inv => {
     const matchesSearch = (inv.number || '').toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesTab = activeTab === 'pending' 
-      ? (inv.status === 'pending' || inv.status === 'overdue') 
-      : inv.status === 'paid';
+    const pending = isPendingInvoice(inv);
+    const matchesTab = activeTab === 'pending' ? pending : !pending;
     return matchesSearch && matchesTab;
   });
 
@@ -59,8 +61,8 @@ export default function FacturasCliente() {
   };
 
   const tabs = [
-    { id: 'pending', label: 'Saldos Pendientes', count: invoices.filter(i => i.status !== 'paid').length },
-    { id: 'history', label: 'Facturado Histórico', count: invoices.filter(i => i.status === 'paid').length },
+    { id: 'pending', label: 'Saldos Pendientes', count: invoices.filter(isPendingInvoice).length },
+    { id: 'history', label: 'Facturado Histórico', count: invoices.filter(i => !isPendingInvoice(i)).length },
   ];
 
   return (

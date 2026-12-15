@@ -9,7 +9,9 @@ import { API_ENDPOINTS } from '../../../core/api/endpoints';
  */
 type PagedApiResponse<T> = { items?: T[] };
 
-function mapCliente(c: any): CustomerAccount {
+function mapCliente(
+  c: BackendCliente & { dui?: string; tpago?: string; direccion?: string; telefono?: string }
+): CustomerAccount {
   return {
     customerId: c.codCliente,
     name: c.nomCliente,
@@ -46,7 +48,9 @@ export const customerService = {
       }
       return mapped;
     } catch (caught) {
-      if (!navigator.onLine) return syncService.getCustomersLocally(ownerId);
+      if (!navigator.onLine || caught instanceof TypeError) {
+        return syncService.getCustomersLocally(ownerId);
+      }
       throw caught;
     }
   },
