@@ -103,6 +103,7 @@ export default function RegistroCobrosPage() {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [loading, setLoading] = useState(false);
+  const [loadingCustomerId, setLoadingCustomerId] = useState<string | null>(null);
   const [customers, setCustomers] = useState<CustomerAccount[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [invoices, setInvoices] = useState<PendingInvoice[]>([]);
@@ -138,6 +139,7 @@ export default function RegistroCobrosPage() {
   const [receiptDraftId, setReceiptDraftId] = useState<string>(() => crypto.randomUUID());
   const [assignedCorrelative, setAssignedCorrelative] = useState<string>('');
   const [assignedMontoLetras, setAssignedMontoLetras] = useState<string>('');
+  const uncertainDraftRef = useRef<{ id: string; customerId: string } | null>(null);
 
   const displayCorrelative = assignedCorrelative || 'Asignación automática';
 
@@ -162,11 +164,28 @@ export default function RegistroCobrosPage() {
     });
 
   const selectCustomer = async (customer: CustomerAccount) => {
+    if (loading || loadingCustomerId) return;
     setLoading(true);
+    setLoadingCustomerId(customer.customerId);
     setError('');
     try {
+      let nextDraftId: string = crypto.randomUUID();
+      if (uncertainDraftRef.current) {
+        const prevUncertain = uncertainDraftRef.current;
+        if (navigator.onLine) {
+          const persisted = await cobrosService.getPaymentById(prevUncertain.id).catch(() => null);
+          if (!persisted && prevUncertain.customerId === customer.customerId) {
+            nextDraftId = prevUncertain.id;
+          } else {
+            uncertainDraftRef.current = null;
+          }
+        } else if (prevUncertain.customerId === customer.customerId) {
+          nextDraftId = prevUncertain.id;
+        }
+      }
+
       setSelectedCustomer(customer);
-      setReceiptDraftId(crypto.randomUUID());
+      setReceiptDraftId(nextDraftId);
       setAssignedCorrelative('');
       setAssignedMontoLetras('');
       setQueuedOfflineReceipt(false);
@@ -191,6 +210,7 @@ export default function RegistroCobrosPage() {
       setError(caught instanceof Error ? caught.message : 'No fue posible cargar las facturas pendientes.');
     } finally {
       setLoading(false);
+      setLoadingCustomerId(null);
     }
   };
 
@@ -353,6 +373,21 @@ export default function RegistroCobrosPage() {
     setError('');
 
     try {
+      if (uncertainDraftRef.current?.id === receiptDraftId && navigator.onLine) {
+        const alreadySaved = await cobrosService.getPaymentById(receiptDraftId).catch(() => null);
+        if (alreadySaved) {
+          uncertainDraftRef.current = null;
+          setAssignedCorrelative(alreadySaved.correlativo || 'ASIGNADO');
+          setAssignedMontoLetras(alreadySaved.montoLetras || '');
+          setQueuedOfflineReceipt(false);
+          if (paymentLines.length === 0) {
+            setPaymentLines(effectivePayments);
+          }
+          setStep(4);
+          return;
+        }
+      }
+
       const [receiptBase64, gps] = await Promise.all([
         receiptFile ? fileToDataUrl(receiptFile) : Promise.resolve(undefined),
         captureCurrentGps()
@@ -365,6 +400,8 @@ export default function RegistroCobrosPage() {
 
       const primaryMethod =
         effectivePayments[0].method === 'tarjeta' ? 'transferencia' : effectivePayments[0].method;
+
+      uncertainDraftRef.current = { id: receiptDraftId, customerId: selectedCustomer.customerId };
 
       const created = await cobrosService.registerPayment({
         id: receiptDraftId,
@@ -397,6 +434,7 @@ export default function RegistroCobrosPage() {
         }))
       });
 
+      uncertainDraftRef.current = null;
       setAssignedCorrelative(created.correlativo || (created.queuedOffline ? 'PENDIENTE-SYNC' : 'ASIGNADO'));
       setAssignedMontoLetras(created.montoLetras || '');
       setQueuedOfflineReceipt(Boolean(created.queuedOffline));
@@ -408,6 +446,10 @@ export default function RegistroCobrosPage() {
       }
       setStep(4);
     } catch (caught) {
+      const status = typeof caught === 'object' && caught !== null && 'status' in caught ? (caught as { status?: number }).status : undefined;
+      if (status === 400 || status === 403 || status === 404 || status === 422) {
+        uncertainDraftRef.current = null;
+      }
       setError(caught instanceof Error ? caught.message : 'No fue posible registrar el cobro.');
     } finally {
       setLoading(false);
@@ -421,31 +463,53 @@ export default function RegistroCobrosPage() {
   );
 
   return (
-    <main className="w-full min-h-full bg-white dark:bg-slate-950 md:bg-transparent pb-24 md:pb-10">
-      <div className="mx-auto w-full max-w-5xl px-4 py-6 md:px-8 md:py-8">
-        <header className="mb-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => (step > 1 && step < 4 ? setStep((step - 1) as 1 | 2 | 3) : navigate(-1))}
-              className="min-h-11 min-w-11 rounded-2xl border border-surface-border dark:border-slate-800 text-ink-muted hover:text-brand-blue"
-              aria-label="Volver"
-            >
-              <ArrowLeft size={20} className="mx-auto" />
-            </button>
-            <div>
-              <h1 className="text-xl font-black tracking-tight text-slate-800 dark:text-white">
-                Registrar cobro
-              </h1>
-              <p className="text-[11px] font-black uppercase tracking-widest text-[#00A9F4]">
-                {step === 4 ? 'Recibo Provisional Emitido' : `Paso ${step} de 3 · Correlativo ${displayCorrelative}`}
-              </p>
+    <div className="w-full min-w-0 min-h-full overflow-x-clip bg-white dark:bg-slate-950 md:bg-transparent pb-24 md:pb-10">
+      <div className="mx-auto w-full min-w-0 max-w-5xl px-4 pb-4 md:px-8 md:pb-8">
+        <div className="sticky top-0 z-30 bg-white dark:bg-slate-950 md:bg-surface-soft border-b border-surface-border/60 dark:border-slate-800/60 pt-4 pb-3 mb-3">
+          <header className="flex min-w-0 items-center justify-between gap-2 sm:gap-4">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => (step > 1 && step < 4 ? setStep((step - 1) as 1 | 2 | 3) : navigate(-1))}
+                className="min-h-11 min-w-11 shrink-0 rounded-2xl border border-surface-border dark:border-slate-800 text-ink-muted hover:text-brand-blue"
+                aria-label="Volver"
+              >
+                <ArrowLeft size={20} className="mx-auto" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate text-xl font-black tracking-tight text-slate-800 dark:text-white">
+                  Registrar cobro
+                </h1>
+                <p className="truncate text-[11px] font-black uppercase tracking-widest text-[#00A9F4]">
+                  {step === 4 ? 'Recibo Provisional Emitido' : `Paso ${step} de 3 · ${displayCorrelative}`}
+                </p>
+              </div>
             </div>
-          </div>
-          <span className="rounded-xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-3 py-1.5 text-xs font-black text-[#00A9F4]">
-            {displayCorrelative}
-          </span>
-        </header>
+            {assignedCorrelative && (
+              <span className="shrink-0 whitespace-nowrap rounded-xl bg-[#00A9F4]/10 border border-[#00A9F4]/30 px-2.5 py-1.5 text-[11px] sm:px-3 sm:text-xs font-black text-[#00A9F4]">
+                {assignedCorrelative}
+              </span>
+            )}
+          </header>
+
+          {step === 1 && (
+            <div className="mt-4">
+              <h2 id="customer-title" className="mb-3 text-sm font-black uppercase tracking-widest text-slate-800 dark:text-white">
+                1. Seleccione el cliente
+              </h2>
+              <div className="flex items-center gap-3 rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm">
+                <Search size={18} className="text-slate-400 shrink-0" />
+                <input
+                  value={customerSearch}
+                  onChange={e => setCustomerSearch(e.target.value)}
+                  className="w-full outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-bold text-sm"
+                  placeholder="Buscar cliente por código o nombre..."
+                  aria-label="Buscar cliente"
+                />
+              </div>
+            </div>
+          )}
+        </div>
 
         {error && (
           <div
@@ -460,42 +524,37 @@ export default function RegistroCobrosPage() {
         {/* PASO 1: SELECCIONAR CLIENTE */}
         {step === 1 && (
           <section aria-labelledby="customer-title">
-            <h2 id="customer-title" className="mb-4 text-sm font-black uppercase tracking-widest text-slate-800 dark:text-white">
-              1. Seleccione el cliente
-            </h2>
-            <div className="mb-4 flex items-center gap-3 rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm">
-              <Search size={18} className="text-slate-400" />
-              <input
-                value={customerSearch}
-                onChange={e => setCustomerSearch(e.target.value)}
-                className="w-full outline-none bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 font-bold text-sm"
-                placeholder="Buscar cliente por código o nombre..."
-                aria-label="Buscar cliente"
-              />
-            </div>
-            <div className="grid gap-3">
+            <div className="grid grid-cols-1 min-w-0 gap-3">
               {filteredCustomers.map(customer => {
                 const customerCurrency = getCurrencySymbol(customer.customerId);
                 const cached = cachedSummary[customer.customerId.trim().toUpperCase()];
+                const isSelectingThis = loadingCustomerId === customer.customerId;
                 return (
                   <button
                     key={customer.customerId}
                     type="button"
+                    disabled={Boolean(loadingCustomerId)}
                     onClick={() => void selectCustomer(customer)}
-                    className="flex min-h-20 items-center justify-between rounded-3xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 p-5 text-left shadow-sm hover:border-brand-blue/40 transition-all"
+                    className={`flex w-full min-w-0 min-h-20 items-center justify-between gap-3 rounded-3xl border bg-white dark:bg-slate-900 p-4 sm:p-5 text-left shadow-sm transition-all ${
+                      isSelectingThis
+                        ? 'border-[#00A9F4] ring-2 ring-[#00A9F4]/20'
+                        : 'border-surface-border dark:border-slate-800 hover:border-brand-blue/40 disabled:opacity-60'
+                    }`}
                   >
                     <span className="flex items-center gap-4 min-w-0">
                       <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-50 dark:bg-slate-800 text-[#00A9F4]">
-                        <User size={20} />
+                        {isSelectingThis ? <Loader2 size={20} className="animate-spin" /> : <User size={20} />}
                       </span>
                       <span className="min-w-0">
                         <strong className="block truncate text-sm font-black text-slate-800 dark:text-white">
                           {customer.name}
                         </strong>
                         <small className="block text-xs font-bold text-[#00A9F4] uppercase">
-                          {customer.customerId} · Deuda Total: {customerCurrency}{customer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                          {isSelectingThis
+                            ? 'Cargando facturas pendientes…'
+                            : `${customer.customerId} · Deuda Total: ${customerCurrency}${customer.totalDebt.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
                         </small>
-                        {cached && (
+                        {cached && !isSelectingThis && (
                           <span className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                             <Clock size={11} aria-hidden="true" />
                             Disponible offline ({cached.count} fact.) · act. {formatUpdatedAt(cached.updatedAt)}
@@ -503,7 +562,9 @@ export default function RegistroCobrosPage() {
                         )}
                       </span>
                     </span>
-                    <ArrowLeft size={18} className="shrink-0 rotate-180 text-slate-400" />
+                    {isSelectingThis
+                      ? <Loader2 size={18} className="shrink-0 animate-spin text-[#00A9F4]" />
+                      : <ArrowLeft size={18} className="shrink-0 rotate-180 text-slate-400" />}
                   </button>
                 );
               })}
@@ -562,7 +623,66 @@ export default function RegistroCobrosPage() {
                   2. Asociar Facturas y Trayectoria de Saldos (Saldo Inicial ➔ Abono ➔ Saldo Final)
                 </span>
               </div>
-              <div className="overflow-x-auto">
+              {/* Vista móvil en tarjetas (< md) sin desborde horizontal */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {invoices.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm font-semibold text-slate-400">
+                    Este cliente no tiene facturas pendientes de cobro.
+                  </p>
+                ) : (
+                  invoices.map(invoice => {
+                    const allocated = invoiceAllocations[invoice.id] ?? 0;
+                    const isChecked = allocated > 0;
+                    const saldoFinal = Math.max(0, Number((invoice.balance - allocated).toFixed(2)));
+                    return (
+                      <div key={invoice.id} className={`p-4 space-y-3 ${isChecked ? 'bg-blue-50/40 dark:bg-sky-950/20' : ''}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleInvoiceSelection(invoice)}
+                              aria-label={`Seleccionar factura ${invoice.number}`}
+                              className="h-4 w-4 accent-[#00A9F4] cursor-pointer shrink-0"
+                            />
+                            <span className="font-black text-sm text-slate-800 dark:text-white truncate">{invoice.number}</span>
+                          </label>
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">{invoice.date}</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 items-center text-xs">
+                          <div>
+                            <span className="block text-[9px] font-bold uppercase text-slate-400">Saldo Inicial</span>
+                            <span className="font-bold text-red-600 dark:text-red-400">
+                              {currencySymbol}{invoice.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">Abono ({currencySymbol})</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max={invoice.balance}
+                              step="0.01"
+                              aria-label={`Monto a abonar en factura ${invoice.number}`}
+                              value={allocated}
+                              onChange={e => updateInvoiceAllocation(invoice, parseFloat(e.target.value))}
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-right text-xs font-black text-slate-800 dark:text-slate-100 focus:border-[#00A9F4] outline-none"
+                            />
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-[9px] font-bold uppercase text-slate-400">Saldo Final</span>
+                            <span className="font-black text-emerald-600 dark:text-emerald-400">
+                              {currencySymbol}{saldoFinal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full min-w-[660px] border-collapse text-left text-sm">
                   <thead className="bg-slate-50/60 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     <tr>
@@ -782,7 +902,66 @@ export default function RegistroCobrosPage() {
               {/* Tabla de Pagos Agregados (cuando es pago mixto) */}
               {paymentLines.length > 0 && (
                 <div className="mb-6 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700">
-                  <div className="overflow-x-auto">
+                  {/* Vista móvil en tarjetas (< md) sin desborde horizontal */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {invoices.length === 0 ? (
+                  <p className="px-4 py-8 text-center text-sm font-semibold text-slate-400">
+                    Este cliente no tiene facturas pendientes de cobro.
+                  </p>
+                ) : (
+                  invoices.map(invoice => {
+                    const allocated = invoiceAllocations[invoice.id] ?? 0;
+                    const isChecked = allocated > 0;
+                    const saldoFinal = Math.max(0, Number((invoice.balance - allocated).toFixed(2)));
+                    return (
+                      <div key={invoice.id} className={`p-4 space-y-3 ${isChecked ? 'bg-blue-50/40 dark:bg-sky-950/20' : ''}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleInvoiceSelection(invoice)}
+                              aria-label={`Seleccionar factura ${invoice.number}`}
+                              className="h-4 w-4 accent-[#00A9F4] cursor-pointer shrink-0"
+                            />
+                            <span className="font-black text-sm text-slate-800 dark:text-white truncate">{invoice.number}</span>
+                          </label>
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">{invoice.date}</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 items-center text-xs">
+                          <div>
+                            <span className="block text-[9px] font-bold uppercase text-slate-400">Saldo Inicial</span>
+                            <span className="font-bold text-red-600 dark:text-red-400">
+                              {currencySymbol}{invoice.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] font-bold uppercase text-slate-400 mb-0.5">Abono ({currencySymbol})</span>
+                            <input
+                              type="number"
+                              min="0"
+                              max={invoice.balance}
+                              step="0.01"
+                              aria-label={`Monto a abonar en factura ${invoice.number}`}
+                              value={allocated}
+                              onChange={e => updateInvoiceAllocation(invoice, parseFloat(e.target.value))}
+                              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-right text-xs font-black text-slate-800 dark:text-slate-100 focus:border-[#00A9F4] outline-none"
+                            />
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-[9px] font-bold uppercase text-slate-400">Saldo Final</span>
+                            <span className="font-black text-emerald-600 dark:text-emerald-400">
+                              {currencySymbol}{saldoFinal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                     <table className="w-full min-w-[520px] text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800 font-black uppercase text-slate-500 dark:text-slate-400">
                       <tr>
@@ -1090,6 +1269,6 @@ export default function RegistroCobrosPage() {
           </section>
         )}
       </div>
-    </main>
+    </div>
   );
 }

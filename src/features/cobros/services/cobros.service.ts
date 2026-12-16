@@ -69,20 +69,64 @@ export interface RegisterPaymentInput {
   pagos?: ReceiptPaymentLineInput[];
 }
 
+const COBROS_UPLOAD_TIMEOUT_MS = 75000;
+const COBROS_RECOVERY_PROBE_TIMEOUT_MS = 15000;
+
+function isUncertainUploadError(caught: unknown): boolean {
+  if (caught instanceof TypeError) return true;
+  if (!(caught instanceof Error)) return false;
+  const withMeta = caught as Error & { isTimeout?: boolean; status?: number };
+  if (withMeta.isTimeout || caught.message.includes('tardó demasiado')) return true;
+  if (typeof withMeta.status === 'number') {
+    // 502/503/504 en un proxy o App Service pueden ocurrir cuando el backend sí alcanzó a hacer commit.
+    return withMeta.status === 502 || withMeta.status === 503 || withMeta.status === 504;
+  }
+  return false;
+}
+
 export const cobrosService = {
+  getPaymentById: async (id: string): Promise<PaymentRecord | null> => {
+    if (!id || !navigator.onLine) return null;
+    try {
+      const found = await fetchApi<PaymentRecord>(API_ENDPOINTS.cobroDetalle(id), {
+        method: 'GET',
+        timeoutMs: COBROS_RECOVERY_PROBE_TIMEOUT_MS,
+      });
+      return found && typeof found === 'object' && 'id' in found ? found : null;
+    } catch (caught) {
+      const status = typeof caught === 'object' && caught !== null && 'status' in caught ? (caught as { status?: number }).status : undefined;
+      if (status === 404) return null;
+      throw caught;
+    }
+  },
+
   registerPayment: async (payment: RegisterPaymentInput): Promise<PaymentRecord> => {
     const stablePayment: RegisterPaymentInput = {
       ...payment,
       id: payment.id ?? crypto.randomUUID(),
     };
 
-    const response = await fetchApi<PaymentRecord & { _offlineQueued?: boolean }>(API_ENDPOINTS.cobros, {
-      method: 'POST',
-      body: JSON.stringify(stablePayment),
-    });
+    let response: PaymentRecord & { _offlineQueued?: boolean };
+    try {
+      response = await fetchApi<PaymentRecord & { _offlineQueued?: boolean }>(API_ENDPOINTS.cobros, {
+        method: 'POST',
+        body: JSON.stringify(stablePayment),
+        timeoutMs: COBROS_UPLOAD_TIMEOUT_MS,
+      });
+    } catch (caught) {
+      if (navigator.onLine && stablePayment.id && isUncertainUploadError(caught)) {
+        await new Promise(resolve => window.setTimeout(resolve, 1200));
+        const recovered = await cobrosService.getPaymentById(stablePayment.id).catch(() => null);
+        if (recovered) {
+          trackEvent('collections.recovered_after_timeout', { method: stablePayment.paymentMethod });
+          return recovered;
+        }
+      }
+      throw caught;
+    }
 
     if (response._offlineQueued) {
-      trackEvent('collections.created.offline', { invoiceId: stablePayment.invoiceId, amount: stablePayment.amount });
+      trackEvent('collections.created.offline', { method: stablePayment.paymentMethod });
       if (stablePayment.codCliente) {
         try {
           const cached = await syncService.getPendingInvoicesLocally<PendingInvoice>(stablePayment.codCliente);
@@ -125,7 +169,7 @@ export const cobrosService = {
       };
     }
 
-    trackEvent('collections.created', { invoiceId: stablePayment.invoiceId, amount: stablePayment.amount });
+    trackEvent('collections.created', { method: stablePayment.paymentMethod });
     return response;
   },
 
@@ -160,7 +204,8 @@ export const cobrosService = {
       const updatedAt = await syncService.savePendingInvoicesLocally(customerId, items);
       return { items, fromCache: false, updatedAt };
     } catch (caught) {
-      const isNetworkFailure = !navigator.onLine || caught instanceof TypeError;
+      const isTimeout = caught instanceof Error && caught.message.includes('tardó demasiado');
+      const isNetworkFailure = !navigator.onLine || caught instanceof TypeError || isTimeout;
       if (isNetworkFailure) {
         const cached = await readCached();
         if (cached) {

@@ -147,7 +147,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden px-4 md:px-6 md:pt-4 xl:max-w-7xl">
         
         {/* Header estático: título, filtros y buscador no se mueven al scrollear productos */}
-        <header className="z-30 shrink-0 flex flex-col gap-2.5 md:gap-3.5 pb-3 pt-4 md:pt-0 bg-white dark:bg-slate-950 md:bg-transparent">
+        <header className="z-30 min-w-0 shrink-0 flex flex-col gap-2.5 md:gap-3.5 pb-3 pt-4 md:pt-0 bg-white dark:bg-slate-950 md:bg-transparent">
           <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               {!isPromotor && (
@@ -198,55 +198,61 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
             </div>
           )}
 
-          {canFilterWarehouse && <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide md:flex-wrap md:overflow-visible">
-            <button
-              type="button"
-              onClick={() => setSelectedWarehouse('Todos')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all ${
-                selectedWarehouse === 'Todos'
-                  ? 'bg-brand-blue text-white shadow-sm'
-                  : 'bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white'
-              }`}
-            >
-              <Warehouse size={15} /> {(isExecutive || isPromotor) ? `Todas las Bodegas (${products.length})` : `Mis Bodegas Asignadas (${products.length})`}
-            </button>
-            {assignedWarehouses.map(w => (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => setSelectedWarehouse(w.name)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all ${
-                  selectedWarehouse === w.name
-                    ? 'bg-brand-blue text-white shadow-sm'
-                    : 'bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-white'
+          {/* Search & Filters */}
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <div className="flex min-w-0 flex-1 items-center rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15">
+                <Search size={18} className="mr-2 shrink-0 text-slate-400" />
+                <input 
+                  type="search" 
+                  placeholder="Buscar por código, nombre..." 
+                  className="w-full bg-transparent text-sm font-medium text-slate-800 dark:text-white outline-none placeholder:text-slate-400" 
+                  value={searchTerm} 
+                  onChange={e => setSearchTerm(e.target.value)} 
+                />
+              </div>
+              {canFilterInventory && <button
+                type="button" 
+                onClick={() => setShowFilters(true)} 
+                aria-label="Filtros de inventario"
+                className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-2xl border p-3 shadow-sm transition-all sm:hidden ${
+                  showFilters 
+                    ? 'border-brand-blue bg-brand-blue text-white' 
+                    : 'border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-400 hover:border-brand-blue'
                 }`}
               >
-                <span>{w.name}</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] ${
-                  selectedWarehouse === w.name ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                }`}>
-                  {warehouseCounts[w.name] || 0}
-                </span>
-              </button>
-            ))}
-          </div>}
-
-          {/* Search & Filters */}
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15">
-              <Search size={18} className="mr-2 shrink-0 text-slate-400" />
-              <input 
-                type="search" 
-                placeholder="Buscar por código, nombre..." 
-                className="w-full bg-transparent text-sm font-medium text-slate-800 dark:text-white outline-none placeholder:text-slate-400" 
-                value={searchTerm} 
-                onChange={e => setSearchTerm(e.target.value)} 
-              />
+                <Filter size={18} />
+              </button>}
             </div>
+
+            {canFilterWarehouse && (
+              <div className="flex min-w-0 items-center gap-2 rounded-2xl border border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15 sm:w-64 shrink-0">
+                <Warehouse size={16} className="shrink-0 text-brand-blue" />
+                <select
+                  aria-label="Filtrar por bodega"
+                  value={selectedWarehouse}
+                  onChange={e => setSelectedWarehouse(e.target.value)}
+                  className="w-full min-w-0 bg-transparent text-xs font-bold text-slate-700 dark:text-slate-200 outline-none focus:outline-none focus-visible:outline-none cursor-pointer"
+                >
+                  <option value="Todos" className="dark:bg-slate-900">
+                    {(isExecutive || isPromotor)
+                      ? `Todas las Bodegas (${products.length.toLocaleString('en-US')})`
+                      : `Mis Bodegas (${products.length.toLocaleString('en-US')})`}
+                  </option>
+                  {assignedWarehouses.map(w => (
+                    <option key={w.id} value={w.name} className="dark:bg-slate-900">
+                      {w.name} ({(warehouseCounts[w.name] || 0).toLocaleString('en-US')})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {canFilterInventory && <button
               type="button" 
               onClick={() => setShowFilters(true)} 
-              className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-2xl border p-3 shadow-sm transition-all ${
+              aria-label="Filtros de inventario"
+              className={`hidden sm:flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-2xl border p-3 shadow-sm transition-all ${
                 showFilters 
                   ? 'border-brand-blue bg-brand-blue text-white' 
                   : 'border-surface-border dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-400 hover:border-brand-blue'
@@ -257,7 +263,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
           </div>
 
           {/* Division Categories Tabs */}
-          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 scrollbar-hide">
+          <div className="flex min-w-0 max-w-full gap-2 overflow-x-auto pb-1 scrollbar-hide">
             {categories.map(cat => (
               <button 
                 key={cat} 
@@ -428,7 +434,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                   {product.name}
                 </h3>
                 
-                {!isCliente && product.description && (
+                {!isCliente && product.description && product.description.trim().toLowerCase() !== product.name.trim().toLowerCase() && (
                   <p className="text-xs text-slate-400 font-medium line-clamp-2 mt-1 leading-relaxed">
                     {product.description}
                   </p>
@@ -472,7 +478,7 @@ export default function CatalogoPage({ readOnly = false, hidePrices = false }: C
                     <div className="flex items-center gap-4">
                       {!effectiveHidePrices && (
                         <div>
-                          <span className="text-[9px] font-bold text-slate-400 uppercase block">Precio Base</span>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase block whitespace-nowrap">Precio Base</span>
                           <strong className="text-sm font-black text-slate-800 dark:text-white">
                             {formatMoney(product.price, product.pais || user?.country)}
                           </strong>

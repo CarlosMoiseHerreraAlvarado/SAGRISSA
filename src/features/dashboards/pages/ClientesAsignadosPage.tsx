@@ -7,7 +7,7 @@ import {
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { Skeleton } from '../../../core/ui/Skeleton';
 import { ErrorState } from '../../../core/ui/ErrorState';
-import { customerService } from '../../facturacion/services/customer.service';
+import { customerService, type CustomerFinancialSummary } from '../../facturacion/services/customer.service';
 import { facturaService, type InvoiceSummary } from '../../facturacion/services/factura.service';
 import type { CustomerAccount } from '../../../types';
 import { formatOrderDate } from '../../../core/utils/date';
@@ -23,9 +23,10 @@ export default function ClientesAsignadosPage() {
   // Estado para el modal / drawer de detalle del cliente e historial de facturas
   const [selectedCliente, setSelectedCliente] = useState<CustomerAccount | null>(null);
   const [clientInvoices, setClientInvoices] = useState<InvoiceSummary[]>([]);
+  const [financialSummary, setFinancialSummary] = useState<CustomerFinancialSummary | null>(null);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [invoicesError, setInvoicesError] = useState('');
-  const [invoiceTab, setInvoiceTab] = useState<'all' | 'pending' | 'paid'>('all');
+  const [invoiceTab, setInvoiceTab] = useState<'all' | 'pending' | 'paid' | 'payments'>('all');
   const [invoiceSearch, setInvoiceSearch] = useState('');
 
   const loadClientes = useCallback(async () => {
@@ -50,8 +51,12 @@ export default function ClientesAsignadosPage() {
     setLoadingInvoices(true);
     setInvoicesError('');
     try {
-      const data = await facturaService.getInvoices(customerId);
+      const [data, summary] = await Promise.all([
+        facturaService.getInvoices(customerId),
+        customerService.getFinancialSummary(customerId).catch(() => null),
+      ]);
       setClientInvoices(data);
+      setFinancialSummary(summary);
     } catch (caught) {
       setClientInvoices([]);
       setInvoicesError(caught instanceof Error ? caught.message : 'No fue posible cargar las facturas del cliente.');
@@ -63,6 +68,7 @@ export default function ClientesAsignadosPage() {
   const handleOpenCliente = useCallback((cliente: CustomerAccount) => {
     setSelectedCliente(cliente);
     setClientInvoices([]);
+    setFinancialSummary(null);
     setInvoicesError('');
     setInvoiceSearch('');
     setInvoiceTab('all');
@@ -72,6 +78,7 @@ export default function ClientesAsignadosPage() {
   const handleCloseModal = useCallback(() => {
     setSelectedCliente(null);
     setClientInvoices([]);
+    setFinancialSummary(null);
     setInvoicesError('');
   }, []);
 
@@ -102,18 +109,18 @@ export default function ClientesAsignadosPage() {
 
   return (
     <MobilePage>
-      <header className="px-6 md:px-0 pt-16 md:pt-0 pb-6 flex items-center gap-4 z-10 relative">
-        <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-slate-400 hover:text-[#00A9F4] transition-colors">
-          <ArrowLeft size={24} />
-        </button>
-        <div>
-          <h1 className="text-xl md:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Mis Clientes</h1>
-          <p className="text-[10px] font-bold text-[#00A9F4] uppercase tracking-widest">Cartera Asignada &bull; {clientes.length} Clientes</p>
-        </div>
-      </header>
+      <div className="sticky top-0 z-30 bg-white dark:bg-slate-950 md:bg-surface-soft border-b border-surface-border/60 dark:border-slate-800/60 px-6 md:px-0 pt-4 md:pt-2 pb-4 mb-2">
+        <header className="pb-4 flex items-center gap-4">
+          <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-slate-400 hover:text-[#00A9F4] transition-colors">
+            <ArrowLeft size={24} />
+          </button>
+          <div>
+            <h1 className="text-xl md:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Mis Clientes</h1>
+            <p className="text-[10px] font-bold text-[#00A9F4] uppercase tracking-widest">Cartera Asignada &bull; {clientes.length} Clientes</p>
+          </div>
+        </header>
 
-      {/* Barra de búsqueda */}
-      <div className="px-6 md:px-0 z-10 relative mb-6">
+        {/* Barra de búsqueda */}
         <div className="flex items-center bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl px-4 py-3 shadow-sm dark:shadow-card-dark focus-within:ring-2 focus-within:ring-[#00A9F4]/20 transition-all">
           <Search size={18} className="text-slate-400 dark:text-slate-500 mr-2" />
           <input 
@@ -166,7 +173,7 @@ export default function ClientesAsignadosPage() {
                         {cliente.customerId}
                       </span>
                       {cliente.paymentTerm && (
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap flex items-center gap-1">
                           &bull; {cliente.paymentTerm}
                         </span>
                       )}
@@ -304,9 +311,60 @@ export default function ClientesAsignadosPage() {
                   {getCurrencySymbol(selectedCliente.customerId)}{selectedCliente.availableCredit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
+
+              {financialSummary && (
+                <>
+                  <div className="flex flex-col justify-between bg-emerald-50/60 dark:bg-emerald-950/30 p-3 rounded-2xl border border-emerald-100 dark:border-emerald-900/40">
+                    <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-widest block mb-1">
+                      Último Pago
+                    </span>
+                    <span className="text-xs sm:text-sm font-black text-emerald-700 dark:text-emerald-300">
+                      {getCurrencySymbol(selectedCliente.customerId)}{financialSummary.lastPayment.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    {financialSummary.lastPaymentDate && (
+                      <span className="text-[10px] font-semibold text-emerald-600/80 dark:text-emerald-400/80">
+                        {formatOrderDate(financialSummary.lastPaymentDate)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col justify-between bg-slate-50 dark:bg-slate-800/70 p-3 rounded-2xl border border-slate-100 dark:border-slate-800">
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
+                      Prom. Días Pago
+                    </span>
+                    <span className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100">
+                      {financialSummary.daysToPay} días
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col justify-between bg-slate-50 dark:bg-slate-800/70 p-3 rounded-2xl border border-slate-100 dark:border-slate-800">
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
+                      Última Factura
+                    </span>
+                    <span className="text-xs sm:text-sm font-black text-slate-800 dark:text-slate-100">
+                      {getCurrencySymbol(selectedCliente.customerId)}{financialSummary.lastInvoice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    {financialSummary.lastInvoiceDate && (
+                      <span className="text-[10px] font-semibold text-slate-400">
+                        {formatOrderDate(financialSummary.lastInvoiceDate)}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Pestañas de Facturas */}
+            {financialSummary && financialSummary.aging.some(a => a.amount > 0) && (
+              <div className="px-4 sm:px-6 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/60 flex flex-wrap gap-2">
+                {financialSummary.aging.map(bucket => (
+                  <span key={bucket.range} className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                    {bucket.range}: <strong>{getCurrencySymbol(selectedCliente.customerId)}{bucket.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Pestañas de Facturas y Transacciones */}
             <div className="px-4 sm:px-6 pt-4 pb-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
               <div className="flex flex-wrap gap-1.5">
                 <button
@@ -339,6 +397,16 @@ export default function ClientesAsignadosPage() {
                 >
                   Históricas / Pagadas ({paidCount})
                 </button>
+                <button
+                  onClick={() => setInvoiceTab('payments')}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black uppercase transition-all ${
+                    invoiceTab === 'payments'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Transacciones ({financialSummary?.transactions.length ?? 0})
+                </button>
               </div>
             </div>
 
@@ -361,12 +429,51 @@ export default function ClientesAsignadosPage() {
               </div>
             </div>
 
-            {/* Listado de Facturas */}
+            {/* Listado de Facturas o Transacciones */}
             <div className="flex-1 overflow-y-auto p-6 space-y-3 max-h-[42vh] scrollbar-thin">
               {loadingInvoices ? (
                 Array(3).fill(0).map((_, i) => <Skeleton key={i} className="h-20 w-full rounded-2xl" />)
               ) : invoicesError ? (
                 <ErrorState message={invoicesError} onRetry={() => void loadInvoicesForCliente(selectedCliente.customerId)} />
+              ) : invoiceTab === 'payments' ? (
+                (financialSummary?.transactions.length ?? 0) === 0 ? (
+                  <div className="text-center py-10 bg-slate-50/50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                    <FileText size={32} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+                    <p className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                      No hay transacciones recientes registradas para este cliente
+                    </p>
+                  </div>
+                ) : (
+                  financialSummary!.transactions
+                    .filter(t => !invoiceSearch || t.invoiceNumber.toLowerCase().includes(invoiceSearch.toLowerCase()) || t.correlativo.toLowerCase().includes(invoiceSearch.toLowerCase()))
+                    .map(tx => (
+                      <div key={tx.id} className="bg-white dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 p-4 rounded-2xl flex items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-black text-slate-800 dark:text-white text-[13px]">{tx.correlativo || tx.invoiceNumber}</span>
+                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-200">
+                              {tx.paymentMethod}
+                            </span>
+                            <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md ${
+                              tx.status === 'applied'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : tx.status === 'rejected'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                            }`}>
+                              {tx.status === 'applied' ? 'Aplicado' : tx.status === 'rejected' ? 'Anulado' : 'Pendiente'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 font-medium mt-1">
+                            Factura {tx.invoiceNumber || '—'} · {formatOrderDate(tx.date)}
+                          </p>
+                        </div>
+                        <p className="text-[13px] font-black text-emerald-600 dark:text-emerald-400 shrink-0">
+                          {getCurrencySymbol(selectedCliente.customerId)}{tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </p>
+                      </div>
+                    ))
+                )
               ) : filteredInvoices.length === 0 ? (
                 <div className="text-center py-10 bg-slate-50/50 dark:bg-slate-800/20 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
                   <FileText size={32} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />

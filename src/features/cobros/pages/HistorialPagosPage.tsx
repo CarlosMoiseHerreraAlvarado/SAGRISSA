@@ -45,21 +45,21 @@ export default function HistorialPagosPage({ readOnly = false }: HistorialPagosP
       <div className="w-full h-full xl:max-w-6xl flex flex-col relative md:pt-4 md:px-8">
         
         {/* Header */}
-        <div className="p-6 md:p-0 flex flex-col gap-6 mb-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
+        <div className="sticky top-0 z-30 bg-white dark:bg-slate-950 md:bg-surface-soft border-b border-surface-border/60 dark:border-slate-800/60 p-4 sm:p-6 md:p-0 md:pt-2 md:pb-6 flex flex-col gap-4 sm:gap-6 mb-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <button 
                 type="button"
                 onClick={() => navigate(-1)}
                 aria-label="Volver"
-                className="-ml-2 min-h-11 min-w-11 rounded-xl p-2 text-slate-400 transition-colors hover:text-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue md:hidden"
+                className="-ml-2 min-h-11 min-w-11 shrink-0 rounded-xl p-2 text-slate-400 transition-colors hover:text-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue md:hidden"
               >
-                <ArrowLeft size={24} aria-hidden="true" />
+                <ArrowLeft size={22} aria-hidden="true" />
               </button>
-              <h1 className="text-xl md:text-2xl font-black text-slate-800 tracking-tight">Historial de Cobros</h1>
+              <h1 className="truncate text-lg sm:text-xl md:text-2xl font-black text-slate-800 dark:text-white tracking-tight">Historial de Cobros</h1>
             </div>
             
-            {!readOnly && <button onClick={() => navigate(APP_ROUTES.vendedor.nuevoCobro)} className="min-h-11 bg-brand-blue text-white px-5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-brand-blue/20 hover:scale-105 transition-all"><Plus size={16} /><span>Nuevo Cobro</span></button>}
+            {!readOnly && <button onClick={() => navigate(APP_ROUTES.vendedor.nuevoCobro)} className="min-h-11 shrink-0 whitespace-nowrap bg-brand-blue text-white px-3.5 sm:px-5 py-2.5 rounded-2xl text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-brand-blue/20 hover:opacity-90 transition-all"><Plus size={15} /><span>Nuevo Cobro</span></button>}
           </div>
 
           <div className="flex items-center bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-blue/15 transition-all">

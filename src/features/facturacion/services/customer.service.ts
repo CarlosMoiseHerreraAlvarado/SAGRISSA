@@ -32,6 +32,32 @@ function mapCliente(
   };
 }
 
+export interface CustomerTransactionSummary {
+  id: string;
+  correlativo: string;
+  invoiceNumber: string;
+  amount: number;
+  paymentMethod: string;
+  reference?: string;
+  date: string;
+  status: string;
+}
+
+export interface CustomerFinancialSummary {
+  codCliente: string;
+  lastPayment: number;
+  lastPaymentDate: string;
+  daysToPay: number;
+  lastInvoice: number;
+  lastInvoiceDate: string;
+  creditTerm: string;
+  creditDays: number;
+  totalDebt: number;
+  openInvoices: number;
+  aging: { range: string; amount: number }[];
+  transactions: CustomerTransactionSummary[];
+}
+
 /**
  * Servicio de Clientes.
  * Conecta a GET /clientes mediante la API con respaldo offline local.
@@ -65,5 +91,10 @@ export const customerService = {
       const local = await syncService.getCustomersLocally(ownerId);
       return local.find(c => c.customerId.toLowerCase() === trimmed.toLowerCase());
     }
+  },
+  getFinancialSummary: async (code: string): Promise<CustomerFinancialSummary | null> => {
+    const trimmed = code.trim();
+    if (!trimmed || !navigator.onLine) return null;
+    return fetchApi<CustomerFinancialSummary>(`${API_ENDPOINTS.clientes}/${encodeURIComponent(trimmed)}/resumen-financiero`);
   }
 };

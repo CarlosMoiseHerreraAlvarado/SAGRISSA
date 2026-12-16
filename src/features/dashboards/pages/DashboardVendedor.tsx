@@ -92,7 +92,7 @@ export default function DashboardVendedor() {
                 <button
                   type="button"
                   onClick={() => navigate('/app/vendedor/metas')}
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap bg-white/15 hover:bg-white/25 transition-colors px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap bg-white/15 hover:bg-white/25 transition-colors px-2.5 py-1.5 sm:px-3 rounded-xl text-[10px] sm:text-[11px] font-black uppercase tracking-wider"
                 >
                   <span>Por trimestre</span>
                   <ChevronRight size={14} />

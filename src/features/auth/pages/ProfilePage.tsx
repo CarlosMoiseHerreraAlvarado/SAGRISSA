@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { User, Mail, Bell, Moon, LogOut, Briefcase, CheckCircle2, Wifi, WifiOff, Globe, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { User, Mail, Bell, Moon, LogOut, Briefcase, CheckCircle2, Wifi, WifiOff, Globe, RefreshCw, RotateCcw, Trash2, Download, Smartphone } from 'lucide-react';
 import { MobilePage } from '../../../core/layout/MobilePage';
 import { useAuth } from '../../../core/hooks/useAuth';
 import { useTheme } from '../../../core/context/useTheme';
 import { syncService, type SyncTask } from '../../../core/api/sync.service';
 import { fetchApi } from '../../../core/api/api.config';
+import {
+  clearDeferredInstallPrompt,
+  getDeferredInstallPrompt,
+  isIosDevice,
+  isStandalonePwa,
+  subscribeInstallPrompt,
+  type BeforeInstallPromptEvent,
+} from '../../../core/utils/pwaInstall';
 import type { Role } from '../../../types';
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -51,6 +59,10 @@ export default function ProfilePage() {
   const { isDark, toggleTheme } = useTheme();
   const [success, setSuccess] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(() => getDeferredInstallPrompt());
+  const [isInstalledApp, setIsInstalledApp] = useState<boolean>(() => isStandalonePwa());
+  const [installingApp, setInstallingApp] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
   const [failedTasks, setFailedTasks] = useState<SyncTask[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -92,8 +104,37 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
+    const syncInstallState = () => {
+      setInstallPrompt(getDeferredInstallPrompt());
+      setIsInstalledApp(isStandalonePwa());
+    };
+    return subscribeInstallPrompt(syncInstallState);
+  }, []);
+
+  useEffect(() => {
     void refreshQueues();
   }, [refreshQueues, isOnline]);
+
+  const handleInstallApp = async () => {
+    if (installingApp) return;
+    if (!installPrompt) {
+      setShowInstallGuide(prev => !prev);
+      return;
+    }
+    setInstallingApp(true);
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        clearDeferredInstallPrompt();
+        setIsInstalledApp(true);
+        setShowInstallGuide(false);
+        showSavedFeedback('Aplicación instalada');
+      }
+    } finally {
+      setInstallingApp(false);
+    }
+  };
 
   const showSavedFeedback = (msg = 'Preferencias Actualizadas') => {
     setSuccess(msg);
@@ -166,10 +207,16 @@ export default function ProfilePage() {
 
   const handleLogout = async () => {
     if (showOfflineSection && (pendingSyncCount > 0 || failedTasks.length > 0)) {
-      const confirmed = window.confirm(
-        `Tienes ${pendingSyncCount + failedTasks.length} operación(es) local(es) sin sincronizar. Si cierras sesión permanecerán guardadas para este usuario hasta volver a iniciar sesión. ¿Deseas continuar?`
-      );
-      if (!confirmed) return;
+      if (isOnline) await handleManualSync();
+      const [queue, failed] = await Promise.all([syncService.getQueue(), syncService.getFailedQueue()]);
+      if (queue.length > 0 || failed.length > 0) {
+        const confirmed = window.confirm(
+          'Hay operaciones pendientes. Aceptar descarta esta cola y cierra sesión; Cancelar conserva la sesión.'
+        );
+        if (!confirmed) return;
+        await syncService.clearQueue();
+        await syncService.discardFailed();
+      }
     }
     logout();
   };
@@ -181,7 +228,7 @@ export default function ProfilePage() {
 
   return (
     <MobilePage>
-      <header className="px-6 md:px-0 pt-16 md:pt-0 pb-8 flex flex-col gap-1 z-10 relative">
+      <header className="px-6 md:px-0 pt-4 md:pt-0 pb-6 flex flex-col gap-1 z-10 relative">
         <h1 className="text-2xl md:text-3xl font-black text-slate-800 dark:text-white tracking-tight">Mi Perfil</h1>
         <p className="text-[12px] font-bold text-brand-blue uppercase tracking-[0.2em]">Configuración de Usuario</p>
       </header>
@@ -359,6 +406,57 @@ export default function ProfilePage() {
             </div>
           </div>
         )}
+
+        {/* Descargar / Instalar App (PWA) */}
+        <div className="flex flex-col gap-3">
+          <h4 className="text-[13px] font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider px-2">
+            Aplicación Móvil / Escritorio
+          </h4>
+          <div className="bg-white dark:bg-slate-900 border border-surface-border dark:border-slate-800 rounded-[32px] p-5 shadow-sm flex flex-col gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3.5">
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  isInstalledApp
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-brand-blue/10 text-brand-blue'
+                }`}>
+                  <Smartphone size={20} />
+                </div>
+                <div>
+                  <p className="text-[14px] font-black text-slate-800 dark:text-white">
+                    {isInstalledApp ? 'Aplicación instalada' : 'Descargar App SAGRISA'}
+                  </p>
+                  <p className="text-[11px] font-medium text-slate-400">
+                    {isInstalledApp
+                      ? 'Ya estás usando SAGRISA como aplicación instalada.'
+                      : 'Instala SAGRISA en tu dispositivo para acceso directo y modo offline.'}
+                  </p>
+                </div>
+              </div>
+              {!isInstalledApp && (
+                <button
+                  type="button"
+                  disabled={installingApp}
+                  onClick={() => void handleInstallApp()}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-brand-blue px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white shadow-sm hover:bg-brand-blue/90 disabled:opacity-60"
+                >
+                  <Download size={15} />
+                  {installingApp ? 'Instalando…' : 'Instalar App'}
+                </button>
+              )}
+            </div>
+            {!isInstalledApp && showInstallGuide && !installPrompt && (
+              <div className="rounded-2xl border border-brand-blue/20 bg-brand-blue/5 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-1">
+                <p className="font-black text-brand-blue">Cómo instalar en este navegador:</p>
+                {isIosDevice() ? (
+                  <p>1. Toca el botón <strong>Compartir</strong> en la barra de Safari.<br />2. Elige <strong>«Añadir a pantalla de inicio»</strong> y confirma.</p>
+                ) : (
+                  <p>1. Abre el menú del navegador (<strong>⋮</strong> o ícono de instalar en la barra).<br />2. Selecciona <strong>«Instalar SAGRISA»</strong> o <strong>«Añadir a pantalla de inicio»</strong>.</p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Cerrar Sesión */}
         <div className="flex flex-col gap-3">

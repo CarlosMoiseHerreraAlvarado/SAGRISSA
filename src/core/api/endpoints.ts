@@ -4,5 +4,6 @@ export const API_ENDPOINTS = {
   pedidos: '/pedidos',
   clientes: '/clientes',
   cobros: '/cobros',
+  cobroDetalle: (id: string) => `/cobros/${encodeURIComponent(id)}`,
   cobrosPendientes: (customerId: string) => `/cobros/pending-invoices?customerId=${encodeURIComponent(customerId)}`,
 } as const;

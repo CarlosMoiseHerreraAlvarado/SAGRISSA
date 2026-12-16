@@ -88,7 +88,7 @@ export const approvalsService = {
       method: 'POST',
       body: JSON.stringify({ decision, comment }),
     });
-    trackEvent('approvals.decision', { approvalId: id, decision });
+    trackEvent('approvals.decision', { decision });
     return result;
   },
 

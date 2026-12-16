@@ -129,7 +129,7 @@ export const orderService = {
     });
 
     if (isOfflineQueued(response)) {
-      trackEvent('orders.created.offline', { customerId: String(stableOrderPayload.customerId ?? '') });
+      trackEvent('orders.created.offline', { itemCount: orderPayload.items?.length ?? 0 });
       return {
         ...stableOrderPayload,
         orderNumber: 'PENDIENTE',
@@ -142,7 +142,7 @@ export const orderService = {
     }
 
     const created = 'encabezado' in response ? mapPedidoResponse(response) : response;
-    trackEvent('orders.created', { orderId: created.id });
+    trackEvent('orders.created', { itemCount: created.items?.length ?? 0 });
     return created;
   },
 

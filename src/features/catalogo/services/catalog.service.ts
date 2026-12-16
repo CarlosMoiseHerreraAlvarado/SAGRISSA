@@ -22,9 +22,11 @@ function mapProducto(product: BackendProducto): Product {
   const rawFamily = (product.familia ?? product.categoria ?? '').trim();
   const normalizedFamily = FAMILY_NAME_MAP[rawFamily] || rawFamily || 'General';
   const warehouse = (product.bodega ?? '').trim() || 'Sin bodega';
+  const pais = (product.pais ?? '').trim().toUpperCase() || undefined;
+  const id = pais ? `${pais}_${product.codigo}_${warehouse}` : `${product.codigo}_${warehouse}`;
 
   return {
-    id: `${product.codigo}_${warehouse}`,
+    id,
     sku: product.codigo,
     name: product.nombre || product.codigo,
     description: product.descripcion ?? '',
@@ -33,7 +35,7 @@ function mapProducto(product: BackendProducto): Product {
     clase: product.clase ?? undefined,
     fechaVencimiento: product.fechaVencimiento ?? undefined,
     estadoVencimiento: (product.estadoVencimiento as 'VIGENTE' | 'POR VENCER' | 'VENCIDO') ?? undefined,
-    pais: product.pais ?? undefined,
+    pais,
     lote: product.lote ?? undefined,
     price: Number.isFinite(Number(product.precio)) ? Number(product.precio) : 0,
     stock: Number.isFinite(Number(product.stock)) ? Number(product.stock) : 0,
@@ -349,7 +351,8 @@ export const catalogService = {
     return mapSavedProduct(response, fallback);
   },
   updateProduct: async (id: string, product: Partial<Product>): Promise<Product> => {
-    const codigo = (product.sku || id.split('_')[0] || id).trim();
+    const cleanId = id.replace(/^(SV|GT)_/i, '');
+    const codigo = (product.sku || cleanId.split('_')[0] || id).trim();
     const fallback = { ...product, id } as Product;
     const response = await fetchApi<CatalogApiResponse>(`${API_ENDPOINTS.productos}/${encodeURIComponent(codigo)}`, {
       method: 'PUT',

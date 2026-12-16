@@ -33,7 +33,7 @@ export default function PedidosVendedorPage() {
 
   return (
     <MobilePage>
-      <header className="px-4 sm:px-6 pb-4 pt-4 md:px-0 md:pt-0">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 md:bg-surface-soft/95 backdrop-blur-sm px-4 sm:px-6 pb-4 pt-4 md:px-0 md:pt-2">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-black text-slate-800 dark:text-white md:text-2xl truncate">Gestión de pedidos</h1>

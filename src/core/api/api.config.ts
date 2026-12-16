@@ -9,6 +9,16 @@ export const AUTH_EXPIRED_EVENT = 'sagrissa:auth-expired';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+function sanitizeEndpointForTelemetry(endpoint: string): string {
+  const pathOnly = endpoint.split('?')[0] ?? endpoint;
+  return pathOnly
+    .replace(/(\/(?:pedidos|orders|clientes|customers|invoices|facturas|cobros|collections|approvals|productos))\/[^/]+/gi, '$1/:id');
+}
+
 function getAuthToken(): string | null {
   try {
     return localStorage.getItem('sagrissa_auth_token') || sessionStorage.getItem('sagrissa_auth_token');
@@ -49,13 +59,15 @@ function extractApiErrorMessage(responseData: unknown, status: number): string {
 }
 
 // Interceptor central: inyecta la sesión y correlaciona cada solicitud.
-export async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> {
+export async function fetchApi<T>(endpoint: string, options?: ApiRequestOptions): Promise<T> {
   const startedAt = performance.now();
+  const { timeoutMs, ...requestInit } = options ?? {};
+  const effectiveTimeoutMs = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
   const token = getAuthToken();
   const requestId = crypto.randomUUID();
-  const method = options?.method?.toUpperCase() || 'GET';
-  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
-  const rawHeaders = (options?.headers as Record<string, string>) ?? {};
+  const method = requestInit.method?.toUpperCase() || 'GET';
+  const isFormData = typeof FormData !== 'undefined' && requestInit.body instanceof FormData;
+  const rawHeaders = (requestInit.headers as Record<string, string>) ?? {};
   const isSyncReplay = rawHeaders['X-Sync-Replay'] === '1';
   const isOfflineWrite =
     !isSyncReplay &&
@@ -73,23 +85,26 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit): Prom
   // DETECCIÓN DE MODO OFFLINE EXPLÍCITO
   if (!navigator.onLine) {
     if (isOfflineWrite) {
-      const task = await syncService.enqueueRequest(endpoint, options || {});
-      trackEvent(endpoint.startsWith('/productos') ? 'catalog.write.queued' : 'offline.operation.queued', { endpoint, method });
+      const task = await syncService.enqueueRequest(endpoint, requestInit);
+      trackEvent(endpoint.startsWith('/productos') ? 'catalog.write.queued' : 'offline.operation.queued', {
+        endpoint: sanitizeEndpointForTelemetry(endpoint),
+        method,
+      });
       return { _offlineQueued: true, syncTaskId: task.id, message: 'Guardado localmente, pendiente de sincronización' } as unknown as T;
     }
 
     throw new Error('Sin conexión de red para realizar esta consulta.');
   }
 
-  const hasAbortSignal = Boolean(options?.signal);
+  const hasAbortSignal = Boolean(requestInit.signal);
   const controller = hasAbortSignal ? null : new AbortController();
-  const timeoutId = controller ? window.setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS) : undefined;
+  const timeoutId = controller ? window.setTimeout(() => controller.abort(), effectiveTimeoutMs) : undefined;
 
   try {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
+      ...requestInit,
       headers,
-      signal: options?.signal ?? controller?.signal,
+      signal: requestInit.signal ?? controller?.signal,
     });
 
     if (response.status === 401 && !endpoint.includes('/auth/login')) {
@@ -104,13 +119,21 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit): Prom
         : await response.text().catch(() => '');
 
     if (!response.ok) {
-      trackEvent('api.request.error', { endpoint, status: response.status, durationMs: Math.round(performance.now() - startedAt) });
+      trackEvent('api.request.error', {
+        endpoint: sanitizeEndpointForTelemetry(endpoint),
+        status: response.status,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       const apiError = new Error(extractApiErrorMessage(responseData, response.status)) as Error & { status?: number };
       apiError.status = response.status;
       throw apiError;
     }
 
-    trackEvent('api.request.completed', { endpoint, status: response.status, durationMs: Math.round(performance.now() - startedAt) });
+    trackEvent('api.request.completed', {
+      endpoint: sanitizeEndpointForTelemetry(endpoint),
+      status: response.status,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
 
     // ASP.NET devuelve ApiResponse<T>; los servicios del frontend consumen T directamente.
     if (responseData && typeof responseData === 'object' && 'success' in responseData && 'data' in responseData) {
@@ -119,14 +142,20 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit): Prom
     return responseData as T;
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error('El servidor tardó demasiado en responder. Verifica tu conexión e intenta de nuevo.');
+      const timeoutError = new Error('El servidor tardó demasiado en responder. Verifica tu conexión e intenta de nuevo.') as Error & { isTimeout?: boolean };
+      timeoutError.isTimeout = true;
+      throw timeoutError;
     }
 
     // Solo encolar offline cuando realmente se perdió conexión (no en fallos CORS/TLS estando online, ni durante replay de cola).
     if (isOfflineWrite && !navigator.onLine) {
       try {
-        const task = await syncService.enqueueRequest(endpoint, options || {});
-        trackEvent('offline.operation.queued', { endpoint, method, reason: 'network_failure' });
+        const task = await syncService.enqueueRequest(endpoint, requestInit);
+        trackEvent('offline.operation.queued', {
+          endpoint: sanitizeEndpointForTelemetry(endpoint),
+          method,
+          reason: 'network_failure',
+        });
         return { _offlineQueued: true, syncTaskId: task.id, message: 'Guardado localmente tras interrupción de red' } as unknown as T;
       } catch (queueErr) {
         console.error('No fue posible encolar offline:', queueErr);
