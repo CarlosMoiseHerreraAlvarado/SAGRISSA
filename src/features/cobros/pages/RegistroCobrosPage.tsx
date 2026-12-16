@@ -1154,7 +1154,7 @@ export default function RegistroCobrosPage() {
                 >
                   <WifiOff size={16} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                   <span>
-                    Cobro guardado en cola offline. Se enviará automáticamente al recuperar conexión y permanecerá visible en la barra de <strong>Operaciones pendientes</strong> incluso si recarga la página.
+                    Cobro guardado en cola offline. Se sincronizará automáticamente al recuperar conexión y permanecerá visible en la barra de <strong>Operaciones pendientes</strong> incluso si recarga la página.
                   </span>
                 </div>
               )}
@@ -1181,7 +1181,6 @@ export default function RegistroCobrosPage() {
                 <div className="text-left sm:text-right text-xs text-slate-500">
                   <div>Fecha: <strong>{new Date().toLocaleString('es-SV')}</strong></div>
                   <div>Cliente: <strong>{selectedCustomer?.customerId} — {selectedCustomer?.name}</strong></div>
-                  {alternateEmail && <div>Enviado a: <strong>{alternateEmail}</strong></div>}
                 </div>
               </div>
 
